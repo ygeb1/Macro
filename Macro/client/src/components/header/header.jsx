@@ -59,7 +59,7 @@ function Header({ radio, user, sqlUser}) {
         </div>
         
         <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
-          <img className="w-43.75" src={heroImg} />
+          <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
         </div>
 
         <div className="absolute left-1/2 -translate-x-1/2 z-7">

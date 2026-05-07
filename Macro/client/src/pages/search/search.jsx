@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getGames } from '../../api'
+import Header from '../../components/header/header'
 
 function Search() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -54,6 +55,7 @@ function Search() {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
+      <Header/>
       <div className="max-w-4xl mx-auto px-6 py-10">
 
         {/* Search input */}

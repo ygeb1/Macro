@@ -1,4 +1,3 @@
-/*
 import express from "express";
 import sql from "mssql";
 import { getPool, requireAuth } from "../index.js";
@@ -78,5 +77,3 @@ router.get("/", requireAuth, async (req, res) => {
 });
 
 export default router;
-
-*/

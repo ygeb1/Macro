@@ -49,14 +49,13 @@ async function fetchGames(token, offset) {
       involved_companies.publisher,
       involved_companies.company.id,
       involved_companies.company.name,
-      collection.id, collection.name,
-      franchise.id, franchise.name,
+      collection.name,
+      franchise.name,
       similar_games.id,
       similar_games.name,
       similar_games.cover.url,
       websites.url,
-      websites.category,
-      keywords.id, keywords.name;
+      websites.category;
       limit ${BATCH_SIZE};
       offset ${offset};
       sort id asc;`,
@@ -122,9 +121,8 @@ function mapGameDocument(game) {
         id: String(c.company.id),
         name: c.company.name,
       })) || [],
-    keywords: game.keywords?.map(k => ({ id: String(k.id), name: k.name })) || [],
-    franchise: game.franchise ? { id: String(game.franchise.id), name: game.franchise.name } : null,
-    collection: game.collection ? { id: String(game.collection.id), name: game.collection.name } : null,
+    collection: game.collection?.name || null,
+    franchise: game.franchise?.name || null,
     similar_games: game.similar_games?.map(g => ({
       id: String(g.id),
       title: g.name,

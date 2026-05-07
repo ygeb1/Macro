@@ -1,7 +1,7 @@
 import express from "express";
 import axios from "axios";
 import sql from "mssql";
-import { gamesContainer } from "../index.js";
+import { gamesContainer, getPool } from "../index.js";
 
 const router = express.Router();
 
@@ -81,7 +81,6 @@ router.get("/:id", async (req, res) => {
 // GET /games/:id/reviews
 router.get("/:id/reviews", async (req, res) => {
   try {
-    const { getPool } = await import("../index.js");
     const pool = await getPool();
     const result = await pool.request()
       .input("igdbId", sql.NVarChar, req.params.id)

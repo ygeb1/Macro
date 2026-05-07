@@ -97,32 +97,54 @@ router.post("/:id/like", requireAuth, async (req, res) => {
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
 
-    // get the review so we have its igdb_id for the activity log
     const review = await pool.request()
       .input("reviewId", sql.UniqueIdentifier, req.params.id)
       .query("SELECT igdb_id FROM reviews WHERE id = @reviewId");
 
-    await pool.request()
+    // check if already liked
+    const existing = await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("reviewId", sql.UniqueIdentifier, req.params.id)
+      .query("SELECT id FROM likes WHERE user_id = @userId AND review_id = @reviewId");
+
+    if (existing.recordset.length > 0) {
+      // unlike
+      await pool.request()
+        .input("userId", sql.UniqueIdentifier, userId)
+        .input("reviewId", sql.UniqueIdentifier, req.params.id)
+        .query("DELETE FROM likes WHERE user_id = @userId AND review_id = @reviewId");
+      await pool.request()
+        .input("reviewId", sql.UniqueIdentifier, req.params.id)
+        .query("UPDATE reviews SET like_count = like_count - 1 WHERE id = @reviewId");
+      return res.json({ message: "Unliked", liked: false });
+    }
+
+    // like
+    const insertResult = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("reviewId", sql.UniqueIdentifier, req.params.id)
       .query(`
         INSERT INTO likes (user_id, review_id)
+        OUTPUT INSERTED.id
         VALUES (@userId, @reviewId)
       `);
 
-    await logActivity(pool, {   // ← log after insert
+    await pool.request()
+      .input("reviewId", sql.UniqueIdentifier, req.params.id)
+      .query("UPDATE reviews SET like_count = like_count + 1 WHERE id = @reviewId");
+
+    await logActivity(pool, {
       userId,
       type: 'like',
       igdbId: review.recordset[0]?.igdb_id,
       reviewId: req.params.id,
     });
 
-    res.status(201).json({ message: "Liked" });
+    res.status(201).json({ message: "Liked", liked: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
-
 // GET /reviews/:id/replies
 router.post("/:id/replies", requireAuth, async (req, res) => {
   const { body, parentReplyId } = req.body;

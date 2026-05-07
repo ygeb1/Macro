@@ -1,5 +1,5 @@
 import { useState, useEffect, /*useCallback,*/ useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   getGuide,
   createGuide,
@@ -365,6 +365,7 @@ function ChapterEditor({ chapter, onChange, onDelete, onMoveUp, onMoveDown }) {
 function GuideEditor() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const isNew = !id
 
   const [title, setTitle] = useState('')
@@ -379,6 +380,17 @@ function GuideEditor() {
   const [lastSaved, setLastSaved] = useState(null)
   const [loading, setLoading] = useState(!isNew)
   const autoSaveRef = useRef(null)
+
+  useEffect(() => {
+    if (isNew) {
+      const igdbIdParam = searchParams.get('igdbId')
+      const gameTitleParam = searchParams.get('gameTitle')
+      const gameCoverParam = searchParams.get('gameCoverUrl')
+      if (igdbIdParam) setIgdbId(igdbIdParam)
+      if (gameTitleParam) setGameTitle(gameTitleParam)
+      if (gameCoverParam) setGameCoverUrl(gameCoverParam)
+    }
+  }, [])
 
   useEffect(() => {
     if (!isNew) {

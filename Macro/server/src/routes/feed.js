@@ -85,7 +85,7 @@ router.get("/friends", requireAuth, async (req, res) => {
         LEFT JOIN reviews r ON al.review_id = r.id AND al.type = 'review'
         LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-        LEFT JOIN likes lk ON al.type = 'like' AND lk.id = al.review_id
+        LEFT JOIN likes lk ON al.type = 'like' AND lk.review_id = al.review_id
         LEFT JOIN reviews lr ON lk.review_id = lr.id
         LEFT JOIN users lu ON lr.user_id = lu.id
         WHERE al.user_id IN (

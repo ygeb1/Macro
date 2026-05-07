@@ -186,6 +186,10 @@ export const updateGuideComment = (id, body) =>
 export const deleteGuideComment = (id) =>
   request(`/guides/comments/${id}`, { method: "DELETE" });
 
+export const getGameGuides = (igdbId) =>
+  request(`/guides?igdbId=${igdbId}`);
+
+
 export async function uploadImage(file, purpose = "review") {
   // Step 1 — get SAS URL from server
   const { uploadUrl, processedUrl } = await request("/upload/image", {
@@ -195,8 +199,7 @@ export async function uploadImage(file, purpose = "review") {
       contentType: file.type,
       purpose,
     }),
-  });
-
+  });  
   // Step 2 — upload directly to Blob Storage
   await fetch(uploadUrl, {
     method: "PUT",

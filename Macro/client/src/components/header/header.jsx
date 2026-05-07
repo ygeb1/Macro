@@ -11,7 +11,7 @@ import {
   Button,
 } from "@material-tailwind/react";
 
-function Header({ radio, user }) {
+function Header({ radio, user, sqlUser}) {
   const nav = useNavigate();
 
   async function handleLogout() {
@@ -42,10 +42,7 @@ function Header({ radio, user }) {
               <MenuHandler className="text-[#B68EDA] font-['Nunito'] p-3 w-40 bg-linear-to-br from-[#1f152e]/40 to-[#8726B7]/1 border border-gray-300/10 shadow-black rounded-xl">
                 <Button className="left-2 w-full">
                   <span className="flex items-center justify-between w-full gap-2 hover:underline cursor-pointer">
-                    {user?.displayName || user?.email || 'Account'}
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor" className="size-6 right-1">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-                    </svg>
+                    {sqlUser?.username || 'Account'}
                   </span>
                 </Button>
               </MenuHandler>

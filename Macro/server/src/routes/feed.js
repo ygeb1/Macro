@@ -112,18 +112,25 @@ router.get("/friends", requireAuth, async (req, res) => {
 router.get("/following", requireAuth, async (req, res) => {
   const page = parseInt(req.query.page) || 0;
   const offset = page * PAGE_SIZE;
-  const VIRAL_THRESHOLD = 20;
+  const VIRAL_THRESHOLD = 1;
 
   try {
     const pool = await getPool();
     const userId = await getUserId(pool, req.user.uid);
 
-    // get all followed tags
+    // debug step 1 — what tags does the user follow?
     const tagResult = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
-      .query("SELECT tag_type, tag_id FROM tag_follows WHERE user_id = @userId");
+      .query("SELECT tag_type, tag_id, tag_name FROM tag_follows WHERE user_id = @userId");
+
+    console.log("Step 1 — followed tags:", tagResult.recordset);
 
     const followed = tagResult.recordset;
+    if (followed.length === 0) {
+      console.log("No followed tags — returning empty");
+      return res.json([]);
+    }
+
     const followedGenres = followed.filter(f => f.tag_type === 'genre').map(f => f.tag_id);
     const followedPlatforms = followed.filter(f => f.tag_type === 'platform').map(f => f.tag_id);
     const followedThemes = followed.filter(f => f.tag_type === 'theme').map(f => f.tag_id);
@@ -131,118 +138,139 @@ router.get("/following", requireAuth, async (req, res) => {
     const followedDevelopers = followed.filter(f => f.tag_type === 'developer').map(f => f.tag_id);
     const followedFranchises = followed.filter(f => f.tag_type === 'franchise').map(f => f.tag_id);
 
-    if (followed.length === 0) {
+    console.log("Step 2 — genres:", followedGenres, "platforms:", followedPlatforms);
+
+    // debug step 3 — test cosmos query with just one tag type first
+    // temporarily simplified to just genres to isolate the issue
+    let followedGames = [];
+    if (followedGenres.length > 0) {
+      const genreParams = followedGenres.map((_, i) => `@genre${i}`).join(',');
+      const { resources } = await gamesContainer.items
+        .query({
+          query: `SELECT c.igdb_id FROM c WHERE EXISTS(SELECT VALUE g FROM g IN c.genres WHERE g.id IN (${genreParams}))`,
+          parameters: followedGenres.map((id, i) => ({ name: `@genre${i}`, value: id })),
+        })
+        .fetchAll();
+      followedGames = resources;
+      console.log(`Step 3 — games matching followed genres: ${followedGames.length}`);
+    }
+
+    if (followedPlatforms.length > 0 && followedGames.length === 0) {
+      const platParams = followedPlatforms.map((_, i) => `@plat${i}`).join(',');
+      const { resources } = await gamesContainer.items
+        .query({
+          query: `SELECT c.igdb_id FROM c WHERE EXISTS(SELECT VALUE p FROM p IN c.platforms WHERE p.id IN (${platParams}))`,
+          parameters: followedPlatforms.map((id, i) => ({ name: `@plat${i}`, value: id })),
+        })
+        .fetchAll();
+      followedGames = resources;
+      console.log(`Step 3b — games matching followed platforms: ${followedGames.length}`);
+    }
+
+    if (followedGames.length === 0) {
+      console.log("Step 3 — no matching games in Cosmos — returning empty");
       return res.json([]);
     }
 
-    // build cosmos query to find matching games
-    const genreParams = followedGenres.map((_, i) => `@genre${i}`).join(',') || "'__none__'";
-    const platParams = followedPlatforms.map((_, i) => `@plat${i}`).join(',') || "'__none__'";
-    const themeParams = followedThemes.map((_, i) => `@theme${i}`).join(',') || "'__none__'";
-    const kwParams = followedKeywords.map((_, i) => `@kw${i}`).join(',') || "'__none__'";
-    const devParams = followedDevelopers.map((_, i) => `@dev${i}`).join(',') || "'__none__'";
-    const frParams = followedFranchises.map((_, i) => `@fr${i}`).join(',') || "'__none__'";
+    // debug step 4 — check activity log
+    const activityCheck = await pool.request()
+      .query(`
+        SELECT TOP 5 type, igdb_id, created_at
+        FROM activity_log
+        ORDER BY created_at DESC
+      `);
+    console.log("Step 4 — recent activity log entries:", activityCheck.recordset);
 
-    const cosmosParameters = [
-      ...followedGenres.map((id, i) => ({ name: `@genre${i}`, value: id })),
-      ...followedPlatforms.map((id, i) => ({ name: `@plat${i}`, value: id })),
-      ...followedThemes.map((id, i) => ({ name: `@theme${i}`, value: id })),
-      ...followedKeywords.map((id, i) => ({ name: `@kw${i}`, value: id })),
-      ...followedDevelopers.map((id, i) => ({ name: `@dev${i}`, value: id })),
-      ...followedFranchises.map((id, i) => ({ name: `@fr${i}`, value: id })),
-    ];
+    const igdbIdList = followedGames.slice(0, 500).map(g => g.igdb_id).join(',');
+    console.log(`Step 5 — igdbIdList sample (first 100 chars): ${igdbIdList.substring(0, 100)}`);
 
-    const { resources: followedGames } = await gamesContainer.items
-      .query({
-        query: `
-          SELECT c.igdb_id FROM c WHERE
-          EXISTS(SELECT VALUE g FROM g IN c.genres WHERE g.id IN (${genreParams}))
-          OR EXISTS(SELECT VALUE p FROM p IN c.platforms WHERE p.id IN (${platParams}))
-          OR EXISTS(SELECT VALUE t FROM t IN c.themes WHERE t.id IN (${themeParams}))
-          OR EXISTS(SELECT VALUE k FROM k IN c.keywords WHERE k.id IN (${kwParams}))
-          OR EXISTS(SELECT VALUE d FROM d IN c.developers WHERE d.id IN (${devParams}))
-          OR (c.franchise != null AND c.franchise.id IN (${frParams}))
-        `,
-        parameters: cosmosParameters,
-      })
-      .fetchAll();
+    // debug step 5 — check how many activity entries match these games
+    const matchCheck = await pool.request()
+      .input("igdbIdList", sql.NVarChar(sql.MAX), igdbIdList)
+      .query(`
+        SELECT COUNT(*) as count
+        FROM activity_log
+        WHERE igdb_id IN (SELECT value FROM STRING_SPLIT(@igdbIdList, ','))
+      `);
+    console.log("Step 6 — activity entries matching followed games:", matchCheck.recordset[0].count);
 
-    if (followedGames.length === 0) return res.json([]);
-
-    const igdbIds = followedGames.map(g => g.igdb_id);
-    const igdbParams = igdbIds.map((_, i) => `@igdb${i}`).join(',');
-
-    const request = pool.request()
+    const result = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("pageSize", sql.Int, PAGE_SIZE)
       .input("offset", sql.Int, offset)
-      .input("viralThreshold", sql.Int, VIRAL_THRESHOLD);
-
-    igdbIds.forEach((id, i) => request.input(`igdb${i}`, sql.NVarChar, id));
-
-    const result = await request.query(`
-      SELECT
-        al.id,
-        al.type,
-        al.igdb_id,
-        al.review_id,
-        al.reply_id,
-        al.guide_id,
-        al.created_at,
-        u.id as actor_id,
-        u.username as actor_username,
-        u.display_name as actor_display_name,
-        u.avatar_url as actor_avatar_url,
-        r.body as review_body,
-        r.rating as review_rating,
-        r.title as review_game_title,
-        r.cover_url as review_game_cover,
-        g.title as guide_title,
-        g.summary as guide_summary,
-        g.game_title as guide_game_title,
-        g.game_cover_url as guide_game_cover,
-        (
-          SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
-        ) + (
-          SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
-        ) as engagement_count,
-        CASE WHEN EXISTS (
-          SELECT 1 FROM user_follows uf1
-          WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
-          AND EXISTS (
-            SELECT 1 FROM user_follows uf2
-            WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
-          )
-        ) THEN 1 ELSE 0 END as is_friend
-      FROM activity_log al
-      JOIN users u ON al.user_id = u.id
-      LEFT JOIN reviews r ON al.review_id = r.id
-      LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-      WHERE al.igdb_id IN (${igdbParams})
-      AND al.user_id != @userId
-      AND (
-        EXISTS (
-          SELECT 1 FROM user_follows uf1
-          WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
-          AND EXISTS (
-            SELECT 1 FROM user_follows uf2
-            WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
-          )
-        )
-        OR (
+      .input("viralThreshold", sql.Int, VIRAL_THRESHOLD)
+      .input("igdbIdList", sql.NVarChar(sql.MAX), igdbIdList)
+      .query(`
+        SELECT
+          al.id,
+          al.type,
+          al.igdb_id,
+          al.review_id,
+          al.reply_id,
+          al.guide_id,
+          al.created_at,
+          u.id as actor_id,
+          u.username as actor_username,
+          u.display_name as actor_display_name,
+          u.avatar_url as actor_avatar_url,
+          r.body as review_body,
+          r.rating as review_rating,
+          r.title as review_game_title,
+          r.cover_url as review_game_cover,
+          g.title as guide_title,
+          g.summary as guide_summary,
+          g.game_title as guide_game_title,
+          g.game_cover_url as guide_game_cover,
           (
             SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
           ) + (
             SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
+          ) as engagement_count,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM user_follows uf1
+            WHERE uf1.follower_id = @userId
+            AND uf1.following_id = al.user_id
+            AND EXISTS (
+              SELECT 1 FROM user_follows uf2
+              WHERE uf2.follower_id = al.user_id
+              AND uf2.following_id = @userId
+            )
+          ) THEN 1 ELSE 0 END as is_friend
+        FROM activity_log al
+        JOIN users u ON al.user_id = u.id
+        LEFT JOIN reviews r ON al.review_id = r.id
+        LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
+        WHERE al.igdb_id IN (
+          SELECT value FROM STRING_SPLIT(@igdbIdList, ',')
+        )
+        AND al.user_id != @userId
+        AND (
+          EXISTS (
+            SELECT 1 FROM user_follows uf1
+            WHERE uf1.follower_id = @userId
+            AND uf1.following_id = al.user_id
+            AND EXISTS (
+              SELECT 1 FROM user_follows uf2
+              WHERE uf2.follower_id = al.user_id
+              AND uf2.following_id = @userId
+            )
           )
-        ) >= @viralThreshold
-      )
-      ORDER BY al.created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
-    `);
+          OR (
+            al.type != 'catalog_add'
+            AND (
+              (SELECT COUNT(*) FROM likes WHERE review_id = al.review_id) +
+              (SELECT COUNT(*) FROM replies WHERE review_id = al.review_id)
+            ) >= @viralThreshold
+          )
+        )
+        ORDER BY al.created_at DESC
+        OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
+      `);
 
+    console.log(`Step 7 — final result count: ${result.recordset.length}`);
     res.json(result.recordset);
   } catch (err) {
+    console.error("Following feed error:", err);
     res.status(500).json({ error: err.message });
   }
 });

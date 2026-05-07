@@ -5,40 +5,85 @@ import Module from './components/module/module.jsx'
 import Radio from './components/radio/radio.jsx'
 import Login from './pages/login/login.jsx'
 import Profile from './pages/profile/profile.jsx'
+import UserProfile from './pages/profile/UserProfile.jsx'
+import MyProfile from './pages/profile/MyProfile.jsx'
+import Game from './pages/game/game.jsx'
+import Search from './pages/search/Search.jsx'
+import Dashboard from './pages/dashboard/Dashboard.jsx'
+import GuideEditor from './pages/guide/GuideEditor.jsx'
+import GuidePage from './pages/guide/GuidePage.jsx'
 import { onAuthChange } from './auth'
+import { getMe } from './api'
 import './App.css'
+
+
 
 function App() {
   const [user, setUser] = useState(null)
+  const [sqlUser, setSqlUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [activeTab, setActiveTab] = useState('home')
+  
 
   useEffect(() => {
-    const unsubscribe = onAuthChange((user) => {
-      setUser(user)
-      setLoading(false)
-    })
-    return unsubscribe
-  }, [])
+      const unsubscribe = onAuthChange(async (firebaseUser) => {
+        setUser(firebaseUser)
+        if (firebaseUser) {
+          try {
+            const me = await getMe()
+            setSqlUser(me)
+          } catch {
+            setSqlUser(null)
+          }
+        } else {
+          setSqlUser(null)
+        }
+        setLoading(false)
+      })
+      return unsubscribe
+    }, [])
 
-  if (loading) return (
-    <div className="flex justify-center items-center min-h-screen text-white">
-      Loading...
-    </div>
-  )
 
+    
+    if (loading) {
+        return (
+          <div className="flex justify-center items-center min-h-screen text-white">
+            Loading...
+          </div>
+        )
+      }
   return (
+    
+
+    
     <div>
       <BrowserRouter>
         <Routes>
+          <Route path="/users/:id" element={<UserProfile user={user} />} />
 
+          <Route path="/guides/:id" element={<GuidePage user={user} />} />
+          <Route path="/guides/:id/edit" element={
+            user ? <GuideEditor /> : <Navigate to="/login" replace />
+          } />
+          <Route path="/guides/new" element={
+            user ? <GuideEditor /> : <Navigate to="/login" replace />
+          } />
+          <Route path="/profile" element={
+            user ? <MyProfile /> : <Navigate to="/login" replace />
+          } />
+          
           <Route path="/" element={
             user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
           }/>
-
+          <Route path="/dashboard" element={
+            user ? <Dashboard user={user} /> : <Navigate to="/login" replace />
+          } />
+          <Route path="/games/:id" element={<Game />} />
+          <Route path="/search" element={<Search />} />
           <Route path="/dashboard" element={
             user ? (
               <div className="bg">
-                <Header radio={<Radio/>} user={user}/>
+                <Header radio={<Radio activeTab={activeTab} onTabChange={setActiveTab} />} user={user} sqlUser={sqlUser} />
                 <div className="flex justify-center items-center min-h-screen">
                   <Module/>
                 </div>

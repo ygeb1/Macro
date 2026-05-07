@@ -1,25 +1,33 @@
 import express from "express";
 import axios from "axios";
 import sql from "mssql";
-import { gamesContainer } from "../index.js";
+import { gamesContainer, getPool } from "../index.js";
 
 const router = express.Router();
 
 // GET /games?search=zelda
 router.get("/", async (req, res) => {
-  const search = req.query.search || "";
+  const search = req.query.search || ""
+  const limit = parseInt(req.query.limit) || 20
   try {
     const { resources } = await gamesContainer.items
       .query({
-        query: "SELECT * FROM c WHERE CONTAINS(LOWER(c.title), LOWER(@search)) OFFSET 0 LIMIT 20",
-        parameters: [{ name: "@search", value: search }],
+        query: `SELECT c.id, c.igdb_id, c.title, c.cover_url, c.rating, 
+                c.total_rating, c.release_date, c.genres, c.platforms
+                FROM c 
+                WHERE CONTAINS(LOWER(c.title), LOWER(@search))
+                OFFSET 0 LIMIT @limit`,
+        parameters: [
+          { name: "@search", value: search },
+          { name: "@limit", value: limit },
+        ],
       })
-      .fetchAll();
-    res.json(resources);
+      .fetchAll()
+    res.json(resources)
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: err.message })
   }
-});
+})
 
 // GET /games/anticipated
 router.get("/anticipated", async (req, res) => {
@@ -73,7 +81,6 @@ router.get("/:id", async (req, res) => {
 // GET /games/:id/reviews
 router.get("/:id/reviews", async (req, res) => {
   try {
-    const { getPool } = await import("../index.js");
     const pool = await getPool();
     const result = await pool.request()
       .input("igdbId", sql.NVarChar, req.params.id)

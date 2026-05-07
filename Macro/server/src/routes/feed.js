@@ -136,21 +136,21 @@ router.get("/following", requireAuth, async (req, res) => {
     }
 
     // build cosmos query to find matching games
-    const genreParams = followedGenres.map((_, i) => `@genre${i}`).join(',') || "'__none__'";
-    const platParams = followedPlatforms.map((_, i) => `@plat${i}`).join(',') || "'__none__'";
-    const themeParams = followedThemes.map((_, i) => `@theme${i}`).join(',') || "'__none__'";
-    const kwParams = followedKeywords.map((_, i) => `@kw${i}`).join(',') || "'__none__'";
-    const devParams = followedDevelopers.map((_, i) => `@dev${i}`).join(',') || "'__none__'";
-    const frParams = followedFranchises.map((_, i) => `@fr${i}`).join(',') || "'__none__'";
+  const genreParams = followedGenres.length ? followedGenres.map((_, i) => `@genre${i}`).join(',') : `@genre_none`;
+  const platParams = followedPlatforms.length ? followedPlatforms.map((_, i) => `@plat${i}`).join(',') : `@plat_none`;
+  const themeParams = followedThemes.length ? followedThemes.map((_, i) => `@theme${i}`).join(',') : `@theme_none`;
+  const kwParams = followedKeywords.length ? followedKeywords.map((_, i) => `@kw${i}`).join(',') : `@kw_none`;
+  const devParams = followedDevelopers.length ? followedDevelopers.map((_, i) => `@dev${i}`).join(',') : `@dev_none`;
+  const frParams = followedFranchises.length ? followedFranchises.map((_, i) => `@fr${i}`).join(',') : `@fr_none`;
 
-    const cosmosParameters = [
-      ...followedGenres.map((id, i) => ({ name: `@genre${i}`, value: id })),
-      ...followedPlatforms.map((id, i) => ({ name: `@plat${i}`, value: id })),
-      ...followedThemes.map((id, i) => ({ name: `@theme${i}`, value: id })),
-      ...followedKeywords.map((id, i) => ({ name: `@kw${i}`, value: id })),
-      ...followedDevelopers.map((id, i) => ({ name: `@dev${i}`, value: id })),
-      ...followedFranchises.map((id, i) => ({ name: `@fr${i}`, value: id })),
-    ];
+  const cosmosParameters = [
+  ...(followedGenres.length === 0 ? [{ name: "@genre_none", value: "__none__" }] : followedGenres.map((id, i) => ({ name: `@genre${i}`, value: id }))),
+  ...(followedPlatforms.length === 0 ? [{ name: "@plat_none", value: "__none__" }] : followedPlatforms.map((id, i) => ({ name: `@plat${i}`, value: id }))),
+  ...(followedThemes.length === 0 ? [{ name: "@theme_none", value: "__none__" }] : followedThemes.map((id, i) => ({ name: `@theme${i}`, value: id }))),
+  ...(followedKeywords.length === 0 ? [{ name: "@kw_none", value: "__none__" }] : followedKeywords.map((id, i) => ({ name: `@kw${i}`, value: id }))),
+  ...(followedDevelopers.length === 0 ? [{ name: "@dev_none", value: "__none__" }] : followedDevelopers.map((id, i) => ({ name: `@dev${i}`, value: id }))),
+  ...(followedFranchises.length === 0 ? [{ name: "@fr_none", value: "__none__" }] : followedFranchises.map((id, i) => ({ name: `@fr${i}`, value: id }))),
+];
 
     const { resources: followedGames } = await gamesContainer.items
       .query({
@@ -170,79 +170,87 @@ router.get("/following", requireAuth, async (req, res) => {
     if (followedGames.length === 0) return res.json([]);
 
     const igdbIds = followedGames.map(g => g.igdb_id);
-    const igdbParams = igdbIds.map((_, i) => `@igdb${i}`).join(',');
+const chunks = [];
+for (let i = 0; i < igdbIds.length; i += 1000) {
+  chunks.push(igdbIds.slice(i, i + 1000));
+}
+const insertStatements = chunks
+  .map(chunk => `INSERT INTO @igdbIds VALUES ${chunk.map(id => `('${id.replace(/'/g, "''")}')`).join(',')}`)
+  .join(';\n');
 
-    const request = pool.request()
-      .input("userId", sql.UniqueIdentifier, userId)
-      .input("pageSize", sql.Int, PAGE_SIZE)
-      .input("offset", sql.Int, offset)
-      .input("viralThreshold", sql.Int, VIRAL_THRESHOLD);
+const request = pool.request()
+  .input("userId", sql.UniqueIdentifier, userId)
+  .input("pageSize", sql.Int, PAGE_SIZE)
+  .input("offset", sql.Int, offset)
+  .input("viralThreshold", sql.Int, VIRAL_THRESHOLD);
 
-    igdbIds.forEach((id, i) => request.input(`igdb${i}`, sql.NVarChar, id));
-
-    const result = await request.query(`
-      SELECT
-        al.id,
-        al.type,
-        al.igdb_id,
-        al.review_id,
-        al.reply_id,
-        al.guide_id,
-        al.created_at,
-        u.id as actor_id,
-        u.username as actor_username,
-        u.display_name as actor_display_name,
-        u.avatar_url as actor_avatar_url,
-        r.body as review_body,
-        r.rating as review_rating,
-        r.title as review_game_title,
-        r.cover_url as review_game_cover,
-        g.title as guide_title,
-        g.summary as guide_summary,
-        g.game_title as guide_game_title,
-        g.game_cover_url as guide_game_cover,
-        (
-          SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
-        ) + (
-          SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
-        ) as engagement_count,
-        CASE WHEN EXISTS (
-          SELECT 1 FROM user_follows uf1
-          WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
-          AND EXISTS (
-            SELECT 1 FROM user_follows uf2
-            WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
-          )
-        ) THEN 1 ELSE 0 END as is_friend
-      FROM activity_log al
-      JOIN users u ON al.user_id = u.id
-      LEFT JOIN reviews r ON al.review_id = r.id
-      LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-      WHERE al.igdb_id IN (${igdbParams})
-      AND al.user_id != @userId
-      AND (
-        EXISTS (
-          SELECT 1 FROM user_follows uf1
-          WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
-          AND EXISTS (
-            SELECT 1 FROM user_follows uf2
-            WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
-          )
-        )
-        OR (
-          (
-            SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
-          ) + (
-            SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
-          )
-        ) >= @viralThreshold
+const result = await request.query(`
+  DECLARE @igdbIds TABLE (igdb_id NVARCHAR(50));
+  ${insertStatements};
+  
+  SELECT
+    al.id,
+    al.type,
+    al.igdb_id,
+    al.review_id,
+    al.reply_id,
+    al.guide_id,
+    al.created_at,
+    u.id as actor_id,
+    u.username as actor_username,
+    u.display_name as actor_display_name,
+    u.avatar_url as actor_avatar_url,
+    r.body as review_body,
+    r.rating as review_rating,
+    r.title as review_game_title,
+    r.cover_url as review_game_cover,
+    g.title as guide_title,
+    g.summary as guide_summary,
+    g.game_title as guide_game_title,
+    g.game_cover_url as guide_game_cover,
+    (
+      SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
+    ) + (
+      SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
+    ) as engagement_count,
+    CASE WHEN EXISTS (
+      SELECT 1 FROM user_follows uf1
+      WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
+      AND EXISTS (
+        SELECT 1 FROM user_follows uf2
+        WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
       )
-      ORDER BY al.created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
-    `);
+    ) THEN 1 ELSE 0 END as is_friend
+  FROM activity_log al
+  JOIN users u ON al.user_id = u.id
+  LEFT JOIN reviews r ON al.review_id = r.id
+  LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
+  WHERE al.igdb_id IN (SELECT igdb_id FROM @igdbIds)
+  AND al.user_id != @userId
+  AND (
+    EXISTS (
+      SELECT 1 FROM user_follows uf1
+      WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
+      AND EXISTS (
+        SELECT 1 FROM user_follows uf2
+        WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
+      )
+    )
+    OR (
+      (
+        SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
+      ) + (
+        SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
+      )
+    ) >= @viralThreshold
+  )
+  ORDER BY al.created_at DESC
+  OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
+`);
 
     res.json(result.recordset);
   } catch (err) {
+    console.error("Feed /following error:", err);
     res.status(500).json({ error: err.message });
   }
 });

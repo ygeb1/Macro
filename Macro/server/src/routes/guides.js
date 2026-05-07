@@ -1,0 +1,406 @@
+import express from "express";
+import sql from "mssql";
+import { getPool, requireAuth, gamesContainer } from "../index.js";
+import { logActivity } from "./feed.js";
+import { CosmosClient } from "@azure/cosmos";
+
+const router = express.Router();
+
+const cosmosClient = new CosmosClient({
+  endpoint: process.env.COSMOS_ENDPOINT,
+  key: process.env.COSMOS_KEY,
+});
+const guideContentContainer = cosmosClient
+  .database("gamedb")
+  .container("guide_content");
+
+// helper: get user id 
+async function getUserId(pool, firebaseUid) {
+  const result = await pool.request()
+    .input("firebaseUid", sql.NVarChar, firebaseUid)
+    .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
+  return result.recordset[0]?.id;
+}
+
+// GET /guides — browse guides 
+router.get("/", async (req, res) => {
+  const { search, igdbId, userId, page = 0 } = req.query;
+  const PAGE_SIZE = 10;
+  const offset = parseInt(page) * PAGE_SIZE;
+
+  try {
+    const pool = await getPool();
+    let query = `
+      SELECT g.*, u.username, u.display_name, u.avatar_url
+      FROM guides g
+      JOIN users u ON g.author_id = u.id
+      WHERE g.visibility = 'public'
+    `;
+    const request = pool.request()
+      .input("pageSize", sql.Int, PAGE_SIZE)
+      .input("offset", sql.Int, offset);
+
+    if (search) {
+      query += ` AND (g.title LIKE @search OR g.summary LIKE @search)`;
+      request.input("search", sql.NVarChar, `%${search}%`);
+    }
+    if (igdbId) {
+      query += ` AND g.igdb_id = @igdbId`;
+      request.input("igdbId", sql.NVarChar, igdbId);
+    }
+    if (userId) {
+      query += ` AND g.author_id = @userId`;
+      request.input("userId", sql.UniqueIdentifier, userId);
+    }
+
+    query += ` ORDER BY g.created_at DESC
+      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY`;
+
+    const result = await request.query(query);
+    res.json(result.recordset);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /guides/mine — get own guides including drafts 
+router.get("/mine", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    const result = await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .query(`
+        SELECT g.*, u.username, u.display_name, u.avatar_url
+        FROM guides g
+        JOIN users u ON g.author_id = u.id
+        WHERE g.author_id = @userId
+        ORDER BY g.updated_at DESC
+      `);
+    res.json(result.recordset);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /guides/:id 
+router.get("/:id", async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT g.*, u.username, u.display_name, u.avatar_url,
+          (SELECT COUNT(*) FROM guide_likes WHERE guide_id = g.id) as like_count,
+          (SELECT COUNT(*) FROM guide_comments WHERE guide_id = g.id) as comment_count
+        FROM guides g
+        JOIN users u ON g.author_id = u.id
+        WHERE g.id = @id
+      `);
+
+    if (!result.recordset[0]) {
+      return res.status(404).json({ error: "Guide not found" });
+    }
+
+    const guide = result.recordset[0];
+
+    // only author can see drafts
+    if (guide.visibility === 'draft') {
+      const authHeader = req.headers.authorization;
+      if (!authHeader?.startsWith("Bearer ")) {
+        return res.status(403).json({ error: "This guide is a draft" });
+      }
+    }
+
+    // get content from cosmos
+    try {
+      const { resource: content } = await guideContentContainer
+        .item(req.params.id, req.params.id)
+        .read();
+      guide.chapters = content?.chapters || [];
+    } catch {
+      guide.chapters = [];
+    }
+
+    // increment view count
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .query("UPDATE guides SET view_count = view_count + 1 WHERE id = @id");
+
+    res.json(guide);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /guides — create guide 
+router.post("/", requireAuth, async (req, res) => {
+  const { igdbId, gameTitle, gameCoverUrl, title, summary, visibility = 'draft' } = req.body;
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+
+    const insertResult = await pool.request()
+      .input("authorId", sql.UniqueIdentifier, userId)
+      .input("igdbId", sql.NVarChar, igdbId)
+      .input("gameTitle", sql.NVarChar, gameTitle)
+      .input("gameCoverUrl", sql.NVarChar, gameCoverUrl || null)
+      .input("title", sql.NVarChar, title)
+      .input("summary", sql.NVarChar, summary || null)
+      .input("visibility", sql.NVarChar, visibility)
+      .query(`
+        INSERT INTO guides (author_id, igdb_id, game_title, game_cover_url, title, summary, visibility)
+        OUTPUT INSERTED.id
+        VALUES (@authorId, @igdbId, @gameTitle, @gameCoverUrl, @title, @summary, @visibility)
+      `);
+
+    const guideId = insertResult.recordset[0].id;
+
+    // create empty content document in cosmos
+    await guideContentContainer.items.upsert({
+      id: guideId,
+      guide_id: guideId,
+      chapters: [],
+    });
+
+    // log activity if publishing immediately
+    if (visibility === 'public') {
+      await logActivity(pool, {
+        userId,
+        type: 'guide_publish',
+        igdbId,
+        guideId,
+      });
+    }
+
+    res.status(201).json({ id: guideId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PATCH /guides/:id — update metadata 
+router.patch("/:id", requireAuth, async (req, res) => {
+  const { title, summary, coverImageUrl, visibility } = req.body;
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+
+    // check ownership
+    const existing = await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("userId", sql.UniqueIdentifier, userId)
+      .query("SELECT id, visibility, igdb_id FROM guides WHERE id = @id AND author_id = @userId");
+
+    if (!existing.recordset[0]) {
+      return res.status(403).json({ error: "Not your guide" });
+    }
+
+    const wasPublished = existing.recordset[0].visibility === 'public';
+    const isNowPublic = visibility === 'public';
+
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("title", sql.NVarChar, title)
+      .input("summary", sql.NVarChar, summary || null)
+      .input("coverImageUrl", sql.NVarChar, coverImageUrl || null)
+      .input("visibility", sql.NVarChar, visibility)
+      .query(`
+        UPDATE guides
+        SET title = @title,
+            summary = @summary,
+            cover_image_url = @coverImageUrl,
+            visibility = @visibility,
+            updated_at = GETUTCDATE()
+        WHERE id = @id AND author_id = @userId
+      `);
+
+    // log activity when publishing for the first time
+    if (!wasPublished && isNowPublic) {
+      await logActivity(pool, {
+        userId,
+        type: 'guide_publish',
+        igdbId: existing.recordset[0].igdb_id,
+        guideId: req.params.id,
+      });
+    }
+
+    res.json({ message: "Guide updated" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PATCH /guides/:id/content — save chapters/blocks 
+router.patch("/:id/content", requireAuth, async (req, res) => {
+  const { chapters } = req.body;
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+
+    const ownership = await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("userId", sql.UniqueIdentifier, userId)
+      .query("SELECT id FROM guides WHERE id = @id AND author_id = @userId");
+
+    if (!ownership.recordset[0]) {
+      return res.status(403).json({ error: "Not your guide" });
+    }
+
+    await guideContentContainer.items.upsert({
+      id: req.params.id,
+      guide_id: req.params.id,
+      chapters,
+      updated_at: new Date().toISOString(),
+    });
+
+    // update the SQL updated_at
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .query("UPDATE guides SET updated_at = GETUTCDATE() WHERE id = @id");
+
+    res.json({ message: "Content saved" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /guides/:id 
+router.delete("/:id", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("userId", sql.UniqueIdentifier, userId)
+      .query("DELETE FROM guides WHERE id = @id AND author_id = @userId");
+    try {
+      await guideContentContainer.item(req.params.id, req.params.id).delete();
+    } catch {}
+    res.json({ message: "Guide deleted" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /guides/:id/like 
+router.post("/:id/like", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("guideId", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        IF NOT EXISTS (SELECT 1 FROM guide_likes WHERE user_id = @userId AND guide_id = @guideId)
+        BEGIN
+          INSERT INTO guide_likes (user_id, guide_id) VALUES (@userId, @guideId)
+          UPDATE guides SET like_count = like_count + 1 WHERE id = @guideId
+        END
+      `);
+    res.status(201).json({ message: "Liked" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /guides/:id/like 
+router.delete("/:id/like", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("guideId", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        IF EXISTS (SELECT 1 FROM guide_likes WHERE user_id = @userId AND guide_id = @guideId)
+        BEGIN
+          DELETE FROM guide_likes WHERE user_id = @userId AND guide_id = @guideId
+          UPDATE guides SET like_count = like_count - 1 WHERE id = @guideId
+        END
+      `);
+    res.json({ message: "Unliked" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /guides/:id/comments 
+router.get("/:id/comments", async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("guideId", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT gc.*, u.username, u.display_name, u.avatar_url
+        FROM guide_comments gc
+        JOIN users u ON gc.user_id = u.id
+        WHERE gc.guide_id = @guideId
+        ORDER BY gc.created_at ASC
+      `);
+    res.json(result.recordset);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /guides/:id/comments 
+router.post("/:id/comments", requireAuth, async (req, res) => {
+  const { body, parentCommentId } = req.body;
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    const result = await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("guideId", sql.UniqueIdentifier, req.params.id)
+      .input("parentCommentId", sql.UniqueIdentifier, parentCommentId || null)
+      .input("body", sql.NVarChar, body)
+      .query(`
+        INSERT INTO guide_comments (user_id, guide_id, parent_comment_id, body)
+        OUTPUT INSERTED.id
+        VALUES (@userId, @guideId, @parentCommentId, @body)
+      `);
+    res.status(201).json({ id: result.recordset[0].id });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+//  PATCH /guides/comments/:id 
+router.patch("/comments/:id", requireAuth, async (req, res) => {
+  const { body } = req.body;
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("body", sql.NVarChar, body)
+      .query(`
+        UPDATE guide_comments
+        SET body = @body, updated_at = GETUTCDATE()
+        WHERE id = @id AND user_id = @userId
+      `);
+    res.json({ message: "Comment updated" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+//  DELETE /guides/comments/:id 
+router.delete("/comments/:id", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const userId = await getUserId(pool, req.user.uid);
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("userId", sql.UniqueIdentifier, userId)
+      .query("DELETE FROM guide_comments WHERE id = @id AND user_id = @userId");
+    res.json({ message: "Comment deleted" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+export default router;

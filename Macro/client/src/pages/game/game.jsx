@@ -17,7 +17,7 @@ import {
   unfollowTag,
 } from '../../api'
 
-// Constants 
+// ── Constants ────────────────────────────────────────────────
 const CATALOG_STATUSES = [
   { value: 'playing', label: 'Playing' },
   { value: 'completed', label: 'Completed' },
@@ -59,7 +59,7 @@ function formatDate(timestamp) {
   })
 }
 
-// Tag button 
+// ── Tag button ───────────────────────────────────────────────
 function TagButton({ label, following, onClick, variant = 'purple' }) {
   const colors = {
     purple: following
@@ -79,7 +79,7 @@ function TagButton({ label, following, onClick, variant = 'purple' }) {
   )
 }
 
-// Review card 
+// ── Review card ──────────────────────────────────────────────
 function ReviewCard({ review, currentUserId, onLike }) {
   const [showReplies, setShowReplies] = useState(false)
   const [replies, setReplies] = useState([])
@@ -197,7 +197,7 @@ function ReviewCard({ review, currentUserId, onLike }) {
   )
 }
 
-// Main game page 
+// ── Main game page ───────────────────────────────────────────
 function Game() {
   const { id } = useParams()
 
@@ -227,7 +227,7 @@ function Game() {
   const [showPlaylistModal, setShowPlaylistModal] = useState(false)
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('')
 
-  // Load data 
+  // ── Load data ──────────────────────────────────────────────
   useEffect(() => {
     async function load() {
       try {
@@ -248,7 +248,7 @@ function Game() {
           setPlaylists(myPlaylists)
           setTagFollows(myTagFollows)
         } catch {
-          // not logged in
+          // not logged in — fine
         }
       } catch (err) {
         setError(err.message)
@@ -259,24 +259,27 @@ function Game() {
     load()
   }, [id])
 
-  // Tag follow helpers 
+  // ── Tag follow helpers ─────────────────────────────────────
   function isFollowing(tagType, tagId) {
-    return tagFollows.some(f => f.tag_type === tagType && f.tag_id === tagId)
+    return tagFollows.some(
+      f => f.tag_type === tagType && f.tag_id === String(tagId)
+    )
   }
 
   async function handleTagFollow(tagType, tagId, tagName) {
     if (!currentUser) return
+    const sid = String(tagId)
     try {
-      if (isFollowing(tagType, tagId)) {
-        await unfollowTag(tagType, tagId)
+      if (isFollowing(tagType, sid)) {
+        await unfollowTag(tagType, sid)
         setTagFollows(prev =>
-          prev.filter(f => !(f.tag_type === tagType && f.tag_id === tagId))
+          prev.filter(f => !(f.tag_type === tagType && f.tag_id === sid))
         )
       } else {
-        await followTag(tagType, tagId, tagName)
+        await followTag(tagType, sid, tagName)
         setTagFollows(prev => [
           ...prev,
-          { tag_type: tagType, tag_id: tagId, tag_name: tagName },
+          { tag_type: tagType, tag_id: sid, tag_name: tagName },
         ])
       }
     } catch (err) {
@@ -284,7 +287,7 @@ function Game() {
     }
   }
 
-  // Review handlers 
+  // ── Review handlers ────────────────────────────────────────
   async function handleReviewSubmit(e) {
     e.preventDefault()
     setReviewError('')
@@ -294,7 +297,13 @@ function Game() {
     }
     setSubmittingReview(true)
     try {
-      await postReview(id, parseInt(reviewRating), reviewBody, game.title, game.cover_url)
+      await postReview(
+        id,
+        parseInt(reviewRating),
+        reviewBody,
+        game.title,
+        game.cover_url
+      )
       const updated = await getGameReviews(id)
       setReviews(updated)
       setReviewRating('')
@@ -315,7 +324,7 @@ function Game() {
     }
   }
 
-  // Catalog handlers 
+  // ── Catalog handlers ───────────────────────────────────────
   async function handleAddToCatalog() {
     if (!catalogStatus) return
     setAddingToCatalog(true)
@@ -329,7 +338,7 @@ function Game() {
     }
   }
 
-  // Playlist handlers 
+  // ── Playlist handlers ──────────────────────────────────────
   async function handleAddToPlaylist(playlistId) {
     try {
       await addGameToPlaylist(playlistId, id, playlists.length + 1)
@@ -352,7 +361,7 @@ function Game() {
     }
   }
 
-  // Render guards 
+  // ── Render guards ──────────────────────────────────────────
   if (loading) return (
     <div className="flex justify-center items-center min-h-screen text-[#B68EDA]">
       Loading...
@@ -370,11 +379,13 @@ function Game() {
   const categoryLabel = CATEGORY_CODES[game.category]
   const statusLabel = STATUS_CODES[game.status]
   const avgRating = reviews.length > 0
-    ? (reviews.reduce((sum, r) => sum + (r.rating || 0), 0) /
-        reviews.filter(r => r.rating).length).toFixed(1)
+    ? (
+        reviews.reduce((sum, r) => sum + (r.rating || 0), 0) /
+        reviews.filter(r => r.rating).length
+      ).toFixed(1)
     : null
 
-  // JSX 
+  // ── JSX ────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
 
@@ -405,6 +416,8 @@ function Game() {
 
           {/* Info */}
           <div className="flex flex-col justify-end gap-3">
+
+            {/* Badges */}
             <div className="flex items-center gap-2 flex-wrap">
               {categoryLabel && (
                 <span className="text-xs px-2 py-0.5 bg-purple-800/50 text-purple-300 rounded-full">
@@ -420,8 +433,11 @@ function Game() {
 
             <h1 className="text-4xl font-bold text-white">{game.title}</h1>
 
+            {/* Meta */}
             <div className="flex items-center gap-4 text-sm text-zinc-400 flex-wrap">
-              {game.release_date && <span>{formatDate(game.release_date)}</span>}
+              {game.release_date && (
+                <span>{formatDate(game.release_date)}</span>
+              )}
               {game.developers?.length > 0 && (
                 <span>{game.developers.map(d => d.name).join(', ')}</span>
               )}
@@ -440,7 +456,7 @@ function Game() {
               )}
             </div>
 
-            {/* Tags — genres */}
+            {/* Genre + theme tags */}
             <div className="flex flex-wrap gap-2">
               {game.genres?.map(g => (
                 <TagButton
@@ -460,6 +476,10 @@ function Game() {
                   variant="purple"
                 />
               ))}
+            </div>
+
+            {/* Platform tags */}
+            <div className="flex flex-wrap gap-2">
               {game.platforms?.map(p => (
                 <TagButton
                   key={p.id}
@@ -471,7 +491,7 @@ function Game() {
               ))}
             </div>
 
-            {/* Keywords */}
+            {/* Keyword tags — capped at 8 */}
             {game.keywords?.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {game.keywords.slice(0, 8).map(k => (
@@ -541,23 +561,27 @@ function Game() {
         {/* Left column */}
         <div className="col-span-1 space-y-6">
 
+          {/* Summary */}
           {game.summary && (
             <div>
               <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-2">
                 About
               </h3>
-              <p className="text-zinc-300 text-sm leading-relaxed">{game.summary}</p>
+              <p className="text-zinc-300 text-sm leading-relaxed">
+                {game.summary}
+              </p>
             </div>
           )}
 
+          {/* Details */}
           <div>
             <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
               Details
             </h3>
-            <div className="space-y-2 text-sm">
+            <div className="space-y-3 text-sm">
               {game.developers?.length > 0 && (
-                <div className="flex gap-2 flex-wrap">
-                  <span className="text-zinc-500 shrink-0">Developer</span>
+                <div>
+                  <span className="text-zinc-500 block mb-1">Developer</span>
                   <div className="flex flex-wrap gap-1">
                     {game.developers.map(d => (
                       <TagButton
@@ -580,31 +604,61 @@ function Game() {
                 </div>
               )}
               {game.collection && (
-                <div className="flex gap-2 items-center">
-                  <span className="text-zinc-500 shrink-0">Series</span>
+                <div>
+                  <span className="text-zinc-500 block mb-1">Series</span>
                   <TagButton
-                    label={game.collection.name || game.collection}
-                    following={isFollowing('collection', game.collection.id || game.collection)}
-                    onClick={() => handleTagFollow(
+                    label={
+                      typeof game.collection === 'object'
+                        ? game.collection.name
+                        : game.collection
+                    }
+                    following={isFollowing(
                       'collection',
-                      game.collection.id || game.collection,
-                      game.collection.name || game.collection
+                      typeof game.collection === 'object'
+                        ? game.collection.id
+                        : game.collection
                     )}
+                    onClick={() =>
+                      handleTagFollow(
+                        'collection',
+                        typeof game.collection === 'object'
+                          ? game.collection.id
+                          : game.collection,
+                        typeof game.collection === 'object'
+                          ? game.collection.name
+                          : game.collection
+                      )
+                    }
                     variant="gray"
                   />
                 </div>
               )}
               {game.franchise && (
-                <div className="flex gap-2 items-center">
-                  <span className="text-zinc-500 shrink-0">Franchise</span>
+                <div>
+                  <span className="text-zinc-500 block mb-1">Franchise</span>
                   <TagButton
-                    label={game.franchise.name || game.franchise}
-                    following={isFollowing('franchise', game.franchise.id || game.franchise)}
-                    onClick={() => handleTagFollow(
+                    label={
+                      typeof game.franchise === 'object'
+                        ? game.franchise.name
+                        : game.franchise
+                    }
+                    following={isFollowing(
                       'franchise',
-                      game.franchise.id || game.franchise,
-                      game.franchise.name || game.franchise
+                      typeof game.franchise === 'object'
+                        ? game.franchise.id
+                        : game.franchise
                     )}
+                    onClick={() =>
+                      handleTagFollow(
+                        'franchise',
+                        typeof game.franchise === 'object'
+                          ? game.franchise.id
+                          : game.franchise,
+                        typeof game.franchise === 'object'
+                          ? game.franchise.name
+                          : game.franchise
+                      )
+                    }
                     variant="gray"
                   />
                 </div>
@@ -620,6 +674,7 @@ function Game() {
             </div>
           </div>
 
+          {/* Similar games */}
           {game.similar_games?.length > 0 && (
             <div>
               <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
@@ -687,7 +742,9 @@ function Game() {
               </h3>
               <form onSubmit={handleReviewSubmit} className="space-y-3">
                 <div className="flex items-center gap-3">
-                  <label className="text-sm text-zinc-400 shrink-0">Rating (1-10)</label>
+                  <label className="text-sm text-zinc-400 shrink-0">
+                    Rating (1-10)
+                  </label>
                   <input
                     type="number"
                     min="1"
@@ -724,7 +781,9 @@ function Game() {
               Reviews {reviews.length > 0 && `(${reviews.length})`}
             </h3>
             {reviews.length === 0 ? (
-              <p className="text-zinc-500 text-sm">No reviews yet. Be the first!</p>
+              <p className="text-zinc-500 text-sm">
+                No reviews yet. Be the first!
+              </p>
             ) : (
               <div className="space-y-4">
                 {reviews.map(review => (

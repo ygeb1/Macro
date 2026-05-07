@@ -4,9 +4,10 @@ import {
   getUser,
   getUserCatalog,
   getUserReviews,
-  getPlaylists, /////////////////////////////////////////////
-  sendFriendRequest,
-  getFriends,
+  getPlaylists,
+  followUser,
+  unfollowUser,
+  getFollowStatus,
 } from '../../api'
 
 const STATUS_LABELS = {
@@ -22,11 +23,15 @@ function UserProfile({ user: currentUser }) {
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
-  const [friends, setFriends] = useState([])
+  const [followStatus, setFollowStatus] = useState({
+    is_following: false,
+    follows_you: false,
+    is_mutual: false,
+  })
   const [activeTab, setActiveTab] = useState('catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [friendRequested, setFriendRequested] = useState(false)
+  const [followLoading, setFollowLoading] = useState(false)
 
   const isOwnProfile = currentUser?.uid === profile?.firebase_uid
 
@@ -46,8 +51,10 @@ function UserProfile({ user: currentUser }) {
         setPlaylists(playlistsData)
 
         if (currentUser) {
-          const friendsData = await getFriends()
-          setFriends(friendsData)
+          try {
+            const status = await getFollowStatus(id)
+            setFollowStatus(status)
+          } catch {error}
         }
       } catch (err) {
         setError(err.message)
@@ -56,14 +63,31 @@ function UserProfile({ user: currentUser }) {
       }
     }
     load()
-  }, [id])
+  }, [id, currentUser])
 
-  async function handleFriendRequest() {
+  async function handleFollowToggle() {
+    if (!currentUser || followLoading) return
+    setFollowLoading(true)
     try {
-      await sendFriendRequest(id)
-      setFriendRequested(true)
+      if (followStatus.is_following) {
+        await unfollowUser(id)
+        setFollowStatus(prev => ({
+          ...prev,
+          is_following: false,
+          is_mutual: false,
+        }))
+      } else {
+        await followUser(id)
+        setFollowStatus(prev => ({
+          ...prev,
+          is_following: true,
+          is_mutual: prev.follows_you,
+        }))
+      }
     } catch (err) {
       alert(err.message)
+    } finally {
+      setFollowLoading(false)
     }
   }
 
@@ -80,8 +104,6 @@ function UserProfile({ user: currentUser }) {
   )
 
   if (!profile) return null
-
-  const isFriend = friends.some(f => f.id === id)
 
   const catalogByStatus = catalog.reduce((acc, entry) => {
     const status = entry.status || 'other'
@@ -124,12 +146,20 @@ function UserProfile({ user: currentUser }) {
                   {profile.status}
                 </span>
               )}
+              {followStatus.is_mutual && (
+                <span className="text-sm text-green-400 bg-green-900/20 px-3 py-1 rounded-full border border-green-900/40">
+                  Friends
+                </span>
+              )}
+              {!followStatus.is_mutual && followStatus.follows_you && (
+                <span className="text-sm text-zinc-400 bg-zinc-800 px-3 py-1 rounded-full">
+                  Follows you
+                </span>
+              )}
             </div>
 
             {profile.bio && (
-              <p className="text-zinc-400 mt-2 text-sm max-w-lg">
-                {profile.bio}
-              </p>
+              <p className="text-zinc-400 mt-2 text-sm max-w-lg">{profile.bio}</p>
             )}
 
             {/* Stats */}
@@ -146,27 +176,40 @@ function UserProfile({ user: currentUser }) {
                 <span className="text-white font-bold">{playlists.length}</span>
                 <span className="text-zinc-500 ml-1">playlists</span>
               </div>
+              {profile.follower_count !== undefined && (
+                <div>
+                  <span className="text-white font-bold">{profile.follower_count}</span>
+                  <span className="text-zinc-500 ml-1">followers</span>
+                </div>
+              )}
+              {profile.following_count !== undefined && (
+                <div>
+                  <span className="text-white font-bold">{profile.following_count}</span>
+                  <span className="text-zinc-500 ml-1">following</span>
+                </div>
+              )}
             </div>
-            
+
             {/* Actions */}
             {currentUser && !isOwnProfile && (
               <div className="mt-4 flex gap-3">
-                {isFriend ? (
-                  <span className="px-4 py-2 text-sm text-green-400 bg-green-900/20 rounded-lg border border-green-900/40">
-                    Friends
-                  </span>
-                ) : friendRequested ? (
-                  <span className="px-4 py-2 text-sm text-zinc-400 bg-zinc-800 rounded-lg">
-                    Request sent
-                  </span>
-                ) : (
-                  <button
-                    onClick={handleFriendRequest}
-                    className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors"
-                  >
-                    Add Friend
-                  </button>
-                )}
+                <button
+                  onClick={handleFollowToggle}
+                  disabled={followLoading}
+                  className={`px-4 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 ${
+                    followStatus.is_following
+                      ? 'text-zinc-400 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700'
+                      : 'text-white bg-purple-700 hover:bg-purple-800'
+                  }`}
+                >
+                  {followLoading
+                    ? '...'
+                    : followStatus.is_following
+                    ? 'Unfollow'
+                    : followStatus.follows_you
+                    ? 'Follow back'
+                    : 'Follow'}
+                </button>
               </div>
             )}
 
@@ -217,21 +260,19 @@ function UserProfile({ user: currentUser }) {
                   </h3>
                   <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-3">
                     {entries.map(entry => (
-                    <div key={entry.id} className="relative group">
-                        <Link to={`/games/${entry.igdb_id}`}>
+                      <Link key={entry.id} to={`/games/${entry.igdb_id}`}>
                         {entry.cover_url ? (
-                            <img
+                          <img
                             src={entry.cover_url}
                             alt={entry.title}
                             className="w-full aspect-[3/4] object-cover rounded-lg hover:opacity-80 transition-opacity"
-                            />
+                          />
                         ) : (
-                            <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
+                          <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
                             {entry.title || entry.igdb_id}
-                            </div>
+                          </div>
                         )}
-                        </Link>
-                    </div>
+                      </Link>
                     ))}
                   </div>
                 </div>
@@ -260,7 +301,7 @@ function UserProfile({ user: currentUser }) {
                       className="text-[#B68EDA] font-medium hover:underline"
                     >
                       {review.title || `Game #${review.igdb_id}`}
-                    </Link>   
+                    </Link>
                     {review.rating && (
                       <span className="text-white font-bold">
                         {review.rating}

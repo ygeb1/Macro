@@ -32,6 +32,7 @@ function FeedItem({ item }) {
       case 'reply': return 'replied to a review of'
       case 'playlist_create': return 'created playlist'
       case 'playlist_add': return 'added a game to'
+      case 'guide_publish': return 'published a guide for'
       default: return 'did something with'
     }
   }
@@ -113,7 +114,19 @@ function FeedItem({ item }) {
           )}
         </div>
       )}
-
+      {type === 'guide_publish' && item.guide_title && (
+        <div className="ml-12 mt-2">
+          <Link
+            to={`/guides/${item.guide_id}`}
+            className="block bg-zinc-800/50 rounded-lg p-3 hover:bg-zinc-800 transition-colors"
+          >
+            <p className="text-white text-sm font-medium">{item.guide_title}</p>
+            {item.guide_summary && (
+              <p className="text-zinc-500 text-xs mt-1 line-clamp-2">{item.guide_summary}</p>
+            )}
+          </Link>
+        </div>
+      )}
       {/* Like/reply subject preview */}
       {(type === 'like' || type === 'reply') && subject_review_body && (
         <div className="ml-12 mt-2 pl-3 border-l-2 border-purple-900/40">

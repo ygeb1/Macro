@@ -148,4 +148,66 @@ export const followUser = (id) =>
 export const unfollowUser = (id) =>
   request(`/follows/user/${id}`, { method: "DELETE" });
 export const getFollowStatus = (userId) => request(`/follows/status/${userId}`);
+export const getFollows = () => request("/follows");
 
+// Guides
+export const getGuides = (params = {}) => {
+  const query = new URLSearchParams(params).toString();
+  return request(`/guides${query ? `?${query}` : ''}`);
+};
+export const getMyGuides = () => request("/guides/mine");
+export const getGuide = (id) => request(`/guides/${id}`);
+export const createGuide = (data) =>
+  request("/guides", { method: "POST", body: JSON.stringify(data) });
+export const updateGuide = (id, data) =>
+  request(`/guides/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+export const saveGuideContent = (id, chapters) =>
+  request(`/guides/${id}/content`, {
+    method: "PATCH",
+    body: JSON.stringify({ chapters }),
+  });
+export const deleteGuide = (id) =>
+  request(`/guides/${id}`, { method: "DELETE" });
+export const likeGuide = (id) =>
+  request(`/guides/${id}/like`, { method: "POST" });
+export const unlikeGuide = (id) =>
+  request(`/guides/${id}/like`, { method: "DELETE" });
+export const getGuideComments = (id) => request(`/guides/${id}/comments`);
+export const postGuideComment = (id, body, parentCommentId = null) =>
+  request(`/guides/${id}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ body, parentCommentId }),
+  });
+export const updateGuideComment = (id, body) =>
+  request(`/guides/comments/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ body }),
+  });
+export const deleteGuideComment = (id) =>
+  request(`/guides/comments/${id}`, { method: "DELETE" });
+
+export async function uploadImage(file, purpose = "review") {
+  // Step 1 — get SAS URL from server
+  const { uploadUrl, processedUrl } = await request("/upload/image", {
+    method: "POST",
+    body: JSON.stringify({
+      filename: file.name,
+      contentType: file.type,
+      purpose,
+    }),
+  });
+
+  // Step 2 — upload directly to Blob Storage
+  await fetch(uploadUrl, {
+    method: "PUT",
+    headers: {
+      "x-ms-blob-type": "BlockBlob",
+      "Content-Type": file.type,
+    },
+    body: file,
+  });
+
+  // Step 3 — return the processed CDN url
+  // note: the Function processes async so the URL won't be ready instantly
+  return processedUrl;
+}

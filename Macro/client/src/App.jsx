@@ -10,6 +10,8 @@ import MyProfile from './pages/profile/MyProfile.jsx'
 import Game from './pages/game/game.jsx'
 import Search from './pages/search/Search.jsx'
 import Dashboard from './pages/dashboard/Dashboard.jsx'
+import GuideEditor from './pages/guide/GuideEditor.jsx'
+import GuidePage from './pages/guide/GuidePage.jsx'
 import { onAuthChange } from './auth'
 import './App.css'
 
@@ -37,6 +39,13 @@ function App() {
         <Routes>
           <Route path="/users/:id" element={<UserProfile user={user} />} />
 
+          <Route path="/guides/:id" element={<GuidePage user={user} />} />
+          <Route path="/guides/:id/edit" element={
+            user ? <GuideEditor /> : <Navigate to="/login" replace />
+          } />
+          <Route path="/guides/new" element={
+            user ? <GuideEditor /> : <Navigate to="/login" replace />
+          } />
           <Route path="/profile" element={
             user ? <MyProfile /> : <Navigate to="/login" replace />
           } />

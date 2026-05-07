@@ -6,7 +6,7 @@ import {
   getUserCatalog,
   getUserReviews,
   getPlaylists,
-  getFriends,
+  getFollows,
   removeCatalogEntry,
 } from '../../api'
 
@@ -23,6 +23,7 @@ function MyProfile() {
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
   const [friends, setFriends] = useState([])
+  const [following, setFollowing] = useState([])
   const [activeTab, setActiveTab] = useState('catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -46,17 +47,19 @@ function MyProfile() {
         setEditStatus(me.status || '')
         setEditAvatarUrl(me.avatar_url || '')
 
-        const [catalogData, reviewsData, playlistsData, friendsData] =
+        const [catalogData, reviewsData, playlistsData, followsData] =
           await Promise.all([
             getUserCatalog(me.id),
             getUserReviews(me.id),
             getPlaylists(me.id),
-            getFriends(),
+            getFollows(),
           ])
+
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
-        setFriends(friendsData)
+        setFriends(followsData.users?.filter(u => u.is_mutual) || [])
+        setFollowing(followsData.users?.filter(u => !u.is_mutual) || [])
       } catch (err) {
         setError(err.message)
       } finally {
@@ -214,9 +217,7 @@ function MyProfile() {
                 </div>
 
                 {profile.bio && (
-                  <p className="text-zinc-400 mt-2 text-sm max-w-lg">
-                    {profile.bio}
-                  </p>
+                  <p className="text-zinc-400 mt-2 text-sm max-w-lg">{profile.bio}</p>
                 )}
 
                 <div className="flex gap-6 mt-4 text-sm">
@@ -236,6 +237,10 @@ function MyProfile() {
                     <span className="text-white font-bold">{friends.length}</span>
                     <span className="text-zinc-500 ml-1">friends</span>
                   </div>
+                  <div>
+                    <span className="text-white font-bold">{following.length}</span>
+                    <span className="text-zinc-500 ml-1">following</span>
+                  </div>
                 </div>
 
                 <button
@@ -251,7 +256,7 @@ function MyProfile() {
 
         {/* Tabs */}
         <div className="max-w-5xl mx-auto px-6 flex gap-1">
-          {['catalog', 'reviews', 'playlists', 'friends'].map(tab => (
+          {['catalog', 'reviews', 'playlists', 'friends', 'following'].map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -285,9 +290,17 @@ function MyProfile() {
                     {entries.map(entry => (
                       <div key={entry.id} className="relative group">
                         <Link to={`/games/${entry.igdb_id}`}>
-                          <div className="aspect-[3/4] bg-purple-900/20 rounded-lg overflow-hidden hover:opacity-80 transition-opacity flex items-center justify-center text-zinc-600 text-xs text-center p-1">
-                            {entry.igdb_id}
-                          </div>
+                          {entry.cover_url ? (
+                            <img
+                              src={entry.cover_url}
+                              alt={entry.title}
+                              className="w-full aspect-[3/4] object-cover rounded-lg hover:opacity-80 transition-opacity"
+                            />
+                          ) : (
+                            <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
+                              {entry.title || entry.igdb_id}
+                            </div>
+                          )}
                         </Link>
                         <button
                           onClick={() => handleRemoveFromCatalog(entry.igdb_id)}
@@ -325,7 +338,7 @@ function MyProfile() {
                       to={`/games/${review.igdb_id}`}
                       className="text-[#B68EDA] font-medium hover:underline"
                     >
-                      Game #{review.igdb_id}
+                      {review.title || `Game #${review.igdb_id}`}
                     </Link>
                     {review.rating && (
                       <span className="text-white font-bold">
@@ -335,9 +348,7 @@ function MyProfile() {
                     )}
                   </div>
                   {review.body && (
-                    <p className="text-zinc-300 text-sm leading-relaxed">
-                      {review.body}
-                    </p>
+                    <p className="text-zinc-300 text-sm leading-relaxed">{review.body}</p>
                   )}
                   <p className="text-zinc-600 text-xs mt-2">
                     {new Date(review.created_at).toLocaleDateString()}
@@ -352,9 +363,7 @@ function MyProfile() {
         {activeTab === 'playlists' && (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {playlists.length === 0 ? (
-              <p className="text-zinc-500 text-sm col-span-3">
-                No playlists yet.
-              </p>
+              <p className="text-zinc-500 text-sm col-span-3">No playlists yet.</p>
             ) : (
               playlists.map(playlist => (
                 <Link
@@ -374,12 +383,12 @@ function MyProfile() {
           </div>
         )}
 
-        {/* Friends tab */}
+        {/* Friends tab — mutual follows */}
         {activeTab === 'friends' && (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {friends.length === 0 ? (
               <p className="text-zinc-500 text-sm col-span-3">
-                No friends yet.
+                No friends yet. Follow someone and if they follow you back you'll be friends.
               </p>
             ) : (
               friends.map(friend => (
@@ -405,6 +414,45 @@ function MyProfile() {
                     </p>
                     {friend.status && (
                       <p className="text-zinc-500 text-xs">{friend.status}</p>
+                    )}
+                  </div>
+                </Link>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Following tab — one-way follows */}
+        {activeTab === 'following' && (
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+            {following.length === 0 ? (
+              <p className="text-zinc-500 text-sm col-span-3">
+                Not following anyone yet.
+              </p>
+            ) : (
+              following.map(user => (
+                <Link
+                  key={user.id}
+                  to={`/users/${user.id}`}
+                  className="bg-[#1a1025] rounded-xl p-4 border border-purple-900/30 hover:border-purple-500/50 transition-colors flex items-center gap-3"
+                >
+                  {user.avatar_url ? (
+                    <img
+                      src={user.avatar_url}
+                      className="w-10 h-10 rounded-full object-cover"
+                      alt={user.username}
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-purple-900 flex items-center justify-center text-white font-bold">
+                      {user.username?.[0]?.toUpperCase()}
+                    </div>
+                  )}
+                  <div>
+                    <p className="text-white text-sm font-medium">
+                      {user.display_name || user.username}
+                    </p>
+                    {user.status && (
+                      <p className="text-zinc-500 text-xs">{user.status}</p>
                     )}
                   </div>
                 </Link>

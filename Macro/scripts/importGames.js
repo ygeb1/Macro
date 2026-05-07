@@ -49,17 +49,14 @@ async function fetchGames(token, offset) {
       involved_companies.publisher,
       involved_companies.company.id,
       involved_companies.company.name,
-      collection.name,
-      franchise.name,
+      collection.id, collection.name,
+      franchise.id, franchise.name,
       similar_games.id,
       similar_games.name,
       similar_games.cover.url,
       websites.url,
-      websites.category
-      keywords.id, keywords.name,
-      game_modes.id, game_modes.name,
-      franchise.id, franchise.name,
-      collection.id, collection.name;
+      websites.category,
+      keywords.id, keywords.name;
       limit ${BATCH_SIZE};
       offset ${offset};
       sort id asc;`,

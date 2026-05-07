@@ -15,9 +15,10 @@ import {
   getTagFollows,
   followTag,
   unfollowTag,
+  getGameGuides
 } from '../../api'
 
-// ── Constants ────────────────────────────────────────────────
+// Constants 
 const CATALOG_STATUSES = [
   { value: 'playing', label: 'Playing' },
   { value: 'completed', label: 'Completed' },
@@ -59,7 +60,7 @@ function formatDate(timestamp) {
   })
 }
 
-// ── Tag button ───────────────────────────────────────────────
+// Tag button 
 function TagButton({ label, following, onClick, variant = 'purple' }) {
   const colors = {
     purple: following
@@ -79,13 +80,29 @@ function TagButton({ label, following, onClick, variant = 'purple' }) {
   )
 }
 
-// ── Review card ──────────────────────────────────────────────
+// Review card 
 function ReviewCard({ review, currentUserId, onLike }) {
   const [showReplies, setShowReplies] = useState(false)
   const [replies, setReplies] = useState([])
   const [replyBody, setReplyBody] = useState('')
   const [submittingReply, setSubmittingReply] = useState(false)
+  const [liked, setLiked] = useState(false)
+  const [likeCount, setLikeCount] = useState(review.like_count || 0)
+  
 
+
+  async function handleLike() {
+    if (!currentUserId) return
+    const result = await onLike(review.id)
+    if (result?.liked) {
+      setLiked(true)
+      setLikeCount(prev => prev + 1)
+    } else {
+      setLiked(false)
+      setLikeCount(prev => Math.max(0, prev - 1))
+    }
+  }
+  
   async function loadReplies() {
     if (!showReplies) {
       const data = await getReviewReplies(review.id)
@@ -151,11 +168,13 @@ function ReviewCard({ review, currentUserId, onLike }) {
 
       <div className="flex items-center gap-4">
         <button
-          onClick={() => onLike(review.id)}
-          className="text-zinc-500 hover:text-purple-400 text-xs transition-colors"
+          onClick={handleLike}
+          className={`text-xs transition-colors ${
+            liked ? 'text-purple-400' : 'text-zinc-500 hover:text-purple-400'
+          }`}
         >
-          ♥ Like
-        </button>
+          ♥ {likeCount > 0 ? likeCount : ''} Like
+      </button>
         <button
           onClick={loadReplies}
           className="text-zinc-500 hover:text-purple-400 text-xs transition-colors"
@@ -197,7 +216,7 @@ function ReviewCard({ review, currentUserId, onLike }) {
   )
 }
 
-// ── Main game page ───────────────────────────────────────────
+// Main game page 
 function Game() {
   const { id } = useParams()
 
@@ -227,7 +246,9 @@ function Game() {
   const [showPlaylistModal, setShowPlaylistModal] = useState(false)
   const [newPlaylistTitle, setNewPlaylistTitle] = useState('')
 
-  // ── Load data ──────────────────────────────────────────────
+  const [guides, setGuides] = useState([])
+
+  // Load data 
   useEffect(() => {
     async function load() {
       try {
@@ -237,6 +258,11 @@ function Game() {
         ])
         setGame(gameData)
         setReviews(reviewsData)
+
+        
+        const guidesData = await getGameGuides(id)
+        setGuides(guidesData)
+
 
         try {
           const me = await getMe()
@@ -259,7 +285,7 @@ function Game() {
     load()
   }, [id])
 
-  // ── Tag follow helpers ─────────────────────────────────────
+  // Tag follow helpers 
   function isFollowing(tagType, tagId) {
     return tagFollows.some(
       f => f.tag_type === tagType && f.tag_id === String(tagId)
@@ -287,7 +313,7 @@ function Game() {
     }
   }
 
-  // ── Review handlers ────────────────────────────────────────
+  //  Review handlers 
   async function handleReviewSubmit(e) {
     e.preventDefault()
     setReviewError('')
@@ -316,15 +342,16 @@ function Game() {
   }
 
   async function handleLikeReview(reviewId) {
-    if (!currentUser) return
-    try {
-      await likeReview(reviewId)
-    } catch (err) {
-      console.error(err)
-    }
+  if (!currentUser) return
+  try {
+    const result = await likeReview(reviewId)
+    return result
+  } catch (err) {
+    console.error(err)
   }
+}
 
-  // ── Catalog handlers ───────────────────────────────────────
+  // Catalog handlers 
   async function handleAddToCatalog() {
     if (!catalogStatus) return
     setAddingToCatalog(true)
@@ -338,7 +365,7 @@ function Game() {
     }
   }
 
-  // ── Playlist handlers ──────────────────────────────────────
+  // Playlist handlers 
   async function handleAddToPlaylist(playlistId) {
     try {
       await addGameToPlaylist(playlistId, id, playlists.length + 1)
@@ -361,7 +388,7 @@ function Game() {
     }
   }
 
-  // ── Render guards ──────────────────────────────────────────
+  // Render guards 
   if (loading) return (
     <div className="flex justify-center items-center min-h-screen text-[#B68EDA]">
       Loading...
@@ -385,7 +412,7 @@ function Game() {
       ).toFixed(1)
     : null
 
-  // ── JSX ────────────────────────────────────────────────────
+  // JSX 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
 
@@ -799,7 +826,39 @@ function Game() {
           </div>
         </div>
       </div>
-
+      {/* Guides */}
+      {guides.length > 0 && (
+        <div>
+          <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
+            Guides ({guides.length})
+          </h3>
+          <div className="space-y-3">
+            {guides.map(guide => (
+              <Link
+                key={guide.id}
+                to={`/guides/${guide.id}`}
+                className="flex items-start gap-4 bg-[#1a1025] border border-purple-900/30 rounded-xl p-4 hover:border-purple-500/50 transition-colors group"
+              >
+                <div className="flex-1 min-w-0">
+                  <h4 className="text-white font-medium group-hover:text-[#B68EDA] transition-colors">
+                    {guide.title}
+                  </h4>
+                  {guide.summary && (
+                    <p className="text-zinc-500 text-sm mt-1 line-clamp-2">
+                      {guide.summary}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-3 mt-2 text-xs text-zinc-600">
+                    <span>{guide.display_name || guide.username}</span>
+                    <span>{guide.like_count || 0} likes</span>
+                    <span>{guide.view_count || 0} views</span>
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
       {/* Playlist modal */}
       {showPlaylistModal && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">

@@ -8,32 +8,54 @@ import Profile from './pages/profile/profile.jsx'
 import UserProfile from './pages/profile/UserProfile.jsx'
 import MyProfile from './pages/profile/MyProfile.jsx'
 import Game from './pages/game/game.jsx'
-import Search from './pages/search/Search.jsx'
+import Search from './pages/search/search.jsx'
 import Dashboard from './pages/dashboard/Dashboard.jsx'
 import GuideEditor from './pages/guide/GuideEditor.jsx'
 import GuidePage from './pages/guide/GuidePage.jsx'
 import { onAuthChange } from './auth'
+import { getMe } from './api'
 import './App.css'
+
+
 
 function App() {
   const [user, setUser] = useState(null)
+  const [sqlUser, setSqlUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [activeTab, setActiveTab] = useState('home')
+  
 
   useEffect(() => {
-    const unsubscribe = onAuthChange((user) => {
-      setUser(user)
-      setLoading(false)
-    })
-    return unsubscribe
-  }, [])
+      const unsubscribe = onAuthChange(async (firebaseUser) => {
+        setUser(firebaseUser)
+        if (firebaseUser) {
+          try {
+            const me = await getMe()
+            setSqlUser(me)
+          } catch {
+            setSqlUser(null)
+          }
+        } else {
+          setSqlUser(null)
+        }
+        setLoading(false)
+      })
+      return unsubscribe
+    }, [])
 
-  if (loading) return (
-    <div className="flex justify-center items-center min-h-screen text-white">
-      Loading...
-    </div>
-  )
 
+    
+    if (loading) {
+        return (
+          <div className="flex justify-center items-center min-h-screen text-white">
+            Loading...
+          </div>
+        )
+      }
   return (
+    
+
+    
     <div>
       <BrowserRouter>
         <Routes>
@@ -61,7 +83,7 @@ function App() {
           <Route path="/dashboard" element={
             user ? (
               <div className="bg">
-                <Header radio={<Radio/>} user={user}/>
+                <Header radio={<Radio activeTab={activeTab} onTabChange={setActiveTab} />} user={user} sqlUser={sqlUser} />
                 <div className="flex justify-center items-center min-h-screen">
                   <Module/>
                 </div>

@@ -11,7 +11,7 @@ import Radio from '../../components/radio/radio'
 
 const TABS = ['trending', 'following', 'friends']
 
-function Dashboard({ user }) {
+function Dashboard({ user, sqlUser}) {
   const [activeTab, setActiveTab] = useState('trending')
   const [items, setItems] = useState([])
   const [trendingGames, setTrendingGames] = useState([])
@@ -88,7 +88,7 @@ function Dashboard({ user }) {
 
   return (
     <div className="min-h-screen bg-[#0e0a15]">
-      <Header radio={<Radio activeTab={activeTab} onTabChange={setActiveTab} />} user={user} />
+      <Header radio={<Radio activeTab={activeTab} onTabChange={setActiveTab} />} user={user} sqlUser={sqlUser}/>
 
       <div className="max-w-2xl mx-auto px-4 py-6">
 

@@ -12,9 +12,9 @@ import {
 const BLOCK_TYPES = [
   { type: 'paragraph', label: 'Paragraph', icon: '¶' },
   { type: 'heading', label: 'Heading', icon: 'H' },
-  { type: 'image', label: 'Image', icon: '🖼' },
-  { type: 'video', label: 'Video', icon: '▶' },
-  { type: 'tip', label: 'Tip / Note', icon: '💡' },
+  { type: 'image', label: 'Image', icon: '' },
+  { type: 'video', label: 'Video', icon: '' },
+  { type: 'tip', label: 'Tip / Note', icon: '' },
   { type: 'ordered_list', label: 'Numbered list', icon: '1.' },
   { type: 'unordered_list', label: 'Bullet list', icon: '•' },
   { type: 'divider', label: 'Divider', icon: '—' },

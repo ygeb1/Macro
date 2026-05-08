@@ -72,14 +72,14 @@ function App() {
             user ? <GuideEditor user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
           } />
 
-          <Route path="/playlists/:id" element={<PlaylistPage user={user} />} />
+          <Route path="/playlists/:id" element={<PlaylistPage user={user} sqlUser={sqlUser} />} />
           <Route path="/playlists/:id/edit" element={
             user ? <PlaylistEditPage user={user} sqlUser={sqlUser} /> : <Navigate to="/login" replace />
           } />
 
 
           <Route path="/profile" element={
-            user ? <MyProfile /> : <Navigate to="/login" replace />
+            user ? <MyProfile onProfileUpdate={setSqlUser} /> : <Navigate to="/login" replace />
           } />
           
           <Route path="/" element={
@@ -89,7 +89,7 @@ function App() {
             user ? <Dashboard user={user} sqlUser={sqlUser} /> : <Navigate to="/login" replace />
           } />
           <Route path="/games/:id" element={<Game user={user} sqlUser={sqlUser}/>} />
-          <Route path="/search" element={<Search />} />
+          <Route path="/search" element={<Search user={user} sqlUser={sqlUser} />} />
           <Route path="/dashboard" element={
             user ? (
               <div className="bg">

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
+import Header from '../../components/header/header'
+
 import {
   getGuide,
   likeGuide,
@@ -131,7 +133,7 @@ function Block({ block }) {
 }
 
 // Comment 
-function Comment({ comment, guideId, currentUser, allComments, depth = 0 }) {
+function Comment({ comment, guideId, user, allComments, depth = 0 }) {
   const [replying, setReplying] = useState(false)
   const [replyBody, setReplyBody] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -151,8 +153,8 @@ function Comment({ comment, guideId, currentUser, allComments, depth = 0 }) {
       setLocalReplies(prev => [...prev, {
         id: Date.now().toString(),
         body: replyBody,
-        username: currentUser?.username,
-        display_name: currentUser?.display_name,
+        username: user?.username,
+        display_name: user?.display_name,
         parent_comment_id: comment.id,
         created_at: new Date().toISOString(),
       }])
@@ -175,7 +177,7 @@ function Comment({ comment, guideId, currentUser, allComments, depth = 0 }) {
           </span>
         </div>
         <p className="text-zinc-300 text-sm">{comment.body}</p>
-        {currentUser && depth < 3 && (
+        {user && depth < 3 && (
           <button
             onClick={() => setReplying(!replying)}
             className="text-zinc-600 hover:text-zinc-400 text-xs mt-1"
@@ -208,7 +210,7 @@ function Comment({ comment, guideId, currentUser, allComments, depth = 0 }) {
           key={reply.id}
           comment={reply}
           guideId={guideId}
-          currentUser={currentUser}
+          user={user}
           allComments={allComments}
           depth={depth + 1}
         />
@@ -218,7 +220,7 @@ function Comment({ comment, guideId, currentUser, allComments, depth = 0 }) {
 }
 
 // Main guide page 
-function GuidePage({ user: currentUser }) {
+function GuidePage({ user, sqlUser }) {
   const { id } = useParams()
   const [guide, setGuide] = useState(null)
   const [comments, setComments] = useState([])
@@ -229,33 +231,63 @@ function GuidePage({ user: currentUser }) {
   const [activeChapter, setActiveChapter] = useState(0)
 
   useEffect(() => {
-    async function load() {
-      try {
-        const [guideData, commentsData] = await Promise.all([
-          getGuide(id),
-          getGuideComments(id),
-        ])
-        setGuide(guideData)
-        setComments(commentsData)
-      } finally {
-        setLoading(false)
+  async function load() {
+    try {
+      if (!id || id === 'undefined') return;
+      const [guideData, commentsData] = await Promise.all([
+        getGuide(id),
+        getGuideComments(id),
+      ])
+
+     
+      if (guideData) {
+        guideData.like_count = Array.isArray(guideData.like_count)
+          ? Number(guideData.like_count[0] || 0)
+          : Number(guideData.like_count || 0);
+          
+        guideData.comment_count = Array.isArray(guideData.comment_count)
+          ? Number(guideData.comment_count[0] || 0)
+          : Number(guideData.comment_count || 0);
       }
+
+      setGuide(guideData)
+      setComments(commentsData)
+      
+    } catch (err) {
+      console.error("Failed to load guide:", err);
+    } finally {
+      setLoading(false)
     }
-    load()
-  }, [id])
+  }
+  load()
+}, [id])
 
   async function handleLike() {
-    if (!currentUser) return
+    console.log('Type:', typeof guide.like_count, 'Value:', guide.like_count);
+
+
+
+    if (!user) return
     try {
+      let currentCount = Array.isArray(guide.like_count) ? Number(guide.like_count[0]) : Number(guide.like_count);
+      console.log('Type:', typeof guide.like_count, 'Value:', guide.like_count);
+      if (isNaN(currentCount)) currentCount = 0;
+
       if (liked) {
-        await unlikeGuide(id)
-        setLiked(false)
-        setGuide(prev => ({ ...prev, like_count: prev.like_count - 1 }))
-      } else {
-        await likeGuide(id)
-        setLiked(true)
-        setGuide(prev => ({ ...prev, like_count: (prev.like_count || 0) + 1 }))
-      }
+        await unlikeGuide(id);
+        setLiked(false);
+        setGuide(prev => ({ 
+          ...prev, 
+          like_count: Math.max(0, currentCount - 1) 
+      }));
+    } else {
+      await likeGuide(id);
+      setLiked(true);
+      setGuide(prev => ({ 
+        ...prev, 
+        like_count: currentCount + 1 
+      }));
+    }
     } catch (err) {
       console.error(err)
     }
@@ -270,8 +302,8 @@ function GuidePage({ user: currentUser }) {
       setComments(prev => [...prev, {
         id: Date.now().toString(),
         body: commentBody,
-        username: currentUser?.username,
-        display_name: currentUser?.display_name,
+        username: user?.username,
+        display_name: user?.display_name,
         parent_comment_id: null,
         created_at: new Date().toISOString(),
       }])
@@ -293,6 +325,7 @@ function GuidePage({ user: currentUser }) {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
+    <Header user={user} sqlUser={sqlUser}/>
       <div className="max-w-6xl mx-auto px-6 py-8 flex gap-8">
 
         {/* Table of contents sidebar */}
@@ -363,7 +396,7 @@ function GuidePage({ user: currentUser }) {
                 {guide.view_count} views
               </span>
 
-              {currentUser && guide.author_id === currentUser.id && (
+              {user && guide.author_id === user.id && (
                 <Link
                   to={`/guides/${id}/edit`}
                   className="text-sm text-zinc-500 hover:text-zinc-300 border border-zinc-700 px-3 py-1 rounded-lg"
@@ -397,7 +430,7 @@ function GuidePage({ user: currentUser }) {
             </section>
           ))}
 
-          {/* Like and share */}
+          {/* Like */}
           <div className="flex items-center gap-4 py-6 border-t border-purple-900/30 mt-8">
             <button
               onClick={handleLike}
@@ -407,7 +440,7 @@ function GuidePage({ user: currentUser }) {
                   : 'border-zinc-700 text-zinc-400 hover:border-purple-500'
               }`}
             >
-              ♥ {guide.like_count || 0} likes
+              ♥ {Number(guide.like_count || 0)} likes
             </button>
           </div>
 
@@ -417,7 +450,7 @@ function GuidePage({ user: currentUser }) {
               Comments ({comments.length})
             </h3>
 
-            {currentUser && (
+            {user && (
               <form onSubmit={handleComment} className="flex gap-3 mb-6">
                 <input
                   value={commentBody}
@@ -444,7 +477,7 @@ function GuidePage({ user: currentUser }) {
                     key={comment.id}
                     comment={comment}
                     guideId={id}
-                    currentUser={currentUser}
+                    user={user}
                     allComments={comments}
                     depth={0}
                   />

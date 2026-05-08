@@ -7,28 +7,28 @@ function ImageEmbed({ onInsert }) {
   const inputRef = useRef(null)
 
   async function handleFileSelect(e) {
-    const file = e.target.files[0]
-    if (!file) return
+  const file = e.target.files[0]
+  if (!file) return
 
-    if (file.size > 10 * 1024 * 1024) {
-      setError('Image must be under 10MB')
-      return
-    }
-
-    setUploading(true)
-    setError('')
-    try {
-      const processedUrl = await uploadImage(file, 'review')
-      // wait a couple seconds for the Function to process
-      await new Promise(r => setTimeout(r, 3000))
-      onInsert(processedUrl)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setUploading(false)
-      e.target.value = ''
-    }
+  if (file.size > 10 * 1024 * 1024) {
+    setError('Image must be under 10MB')
+    return
   }
+
+  setUploading(true)
+  setError('')
+  try {
+    const finalUrl = await uploadImage(file, 'review')
+    
+    
+    onInsert(finalUrl)
+  } catch (err) {
+    setError(err.message)
+  } finally {
+    setUploading(false)
+    e.target.value = ''
+  }
+}
 
   return (
     <div className="inline-flex items-center gap-2">

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { getGames } from '../../api'
 import Header from '../../components/header/header'
 
-function Search() {
+function Search({ user, sqlUser }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const [query, setQuery] = useState(searchParams.get('q') || '')
   const [results, setResults] = useState([])
@@ -55,7 +55,7 @@ function Search() {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-      <Header/>
+      <Header user={user} sqlUser={sqlUser}/>
       <div className="max-w-4xl mx-auto px-6 py-10">
 
         {/* Search input */}

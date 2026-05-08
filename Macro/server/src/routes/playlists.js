@@ -11,22 +11,31 @@ router.get("/:id", async (req, res) => {
     const playlist = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .query(`
-        SELECT p.*, u.username, u.display_name, u.avatar_url
+        SELECT p.*, u.username, u.display_name, u.avatar_url,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as game_count,
+          (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.id = @id
       `);
-    if (!playlist.recordset[0]) return res.status(404).json({ error: "Playlist not found" });
+
+    if (!playlist.recordset[0]) {
+      return res.status(404).json({ error: "Playlist not found" });
+    }
 
     const games = await pool.request()
       .input("playlistId", sql.UniqueIdentifier, req.params.id)
       .query(`
-        SELECT * FROM playlist_games
+        SELECT id, igdb_id, position, added_at, title, cover_url
+        FROM playlist_games
         WHERE playlist_id = @playlistId
         ORDER BY position ASC
       `);
 
-    res.json({ ...playlist.recordset[0], games: games.recordset });
+    res.json({
+      ...playlist.recordset[0],
+      games: games.recordset,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -39,11 +48,32 @@ router.get("/user/:id", async (req, res) => {
     const result = await pool.request()
       .input("userId", sql.UniqueIdentifier, req.params.id)
       .query(`
-        SELECT * FROM playlists
-        WHERE user_id = @userId AND visibility = 'public'
-        ORDER BY created_at DESC
+        SELECT
+          p.*,
+          u.username, u.display_name,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as game_count,
+          (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count,
+          (
+            SELECT TOP 4 cover_url
+            FROM playlist_games
+            WHERE playlist_id = p.id
+            AND cover_url IS NOT NULL
+            ORDER BY position ASC
+            FOR JSON PATH
+          ) as cover_previews
+        FROM playlists p
+        JOIN users u ON p.user_id = u.id
+        WHERE p.user_id = @userId
+        AND p.visibility = 'public'
+        ORDER BY p.created_at DESC
       `);
-    res.json(result.recordset);
+
+    const playlists = result.recordset.map(p => ({
+      ...p,
+      cover_previews: p.cover_previews ? JSON.parse(p.cover_previews).map(c => c.cover_url) : [],
+    }));
+
+    res.json(playlists);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -119,26 +149,34 @@ router.delete("/:id", requireAuth, async (req, res) => {
 
 // POST /playlists/:id/games
 router.post("/:id/games", requireAuth, async (req, res) => {
-  const { igdbId, position } = req.body;
+  const { igdbId, position, title, coverUrl } = req.body;
   try {
     const pool = await getPool();
     const user = await pool.request()
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
+
     const playlist = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .input("userId", sql.UniqueIdentifier, userId)
       .query("SELECT id FROM playlists WHERE id = @id AND user_id = @userId");
-    if (!playlist.recordset[0]) return res.status(403).json({ error: "Not your playlist" });
+
+    if (!playlist.recordset[0]) {
+      return res.status(403).json({ error: "Not your playlist" });
+    }
+
     await pool.request()
       .input("playlistId", sql.UniqueIdentifier, req.params.id)
       .input("igdbId", sql.NVarChar, igdbId)
       .input("position", sql.Int, position)
+      .input("title", sql.NVarChar, title || null)
+      .input("coverUrl", sql.NVarChar, coverUrl || null)
       .query(`
-        INSERT INTO playlist_games (playlist_id, igdb_id, position)
-        VALUES (@playlistId, @igdbId, @position)
+        INSERT INTO playlist_games (playlist_id, igdb_id, position, title, cover_url)
+        VALUES (@playlistId, @igdbId, @position, @title, @coverUrl)
       `);
+
     res.status(201).json({ message: "Game added to playlist" });
   } catch (err) {
     res.status(500).json({ error: err.message });

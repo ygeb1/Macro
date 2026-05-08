@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom'
 import {
   getGame,
   getGameReviews,
+  getUserCatalog,
   postReview,
   addToCatalog,
   likeReview,
@@ -17,6 +18,7 @@ import {
   unfollowTag,
   getGameGuides
 } from '../../api'
+import Header from '../../components/header/header'
 
 // Constants 
 const CATALOG_STATUSES = [
@@ -88,7 +90,7 @@ function ReviewCard({ review, currentUserId, onLike }) {
   const [submittingReply, setSubmittingReply] = useState(false)
   const [liked, setLiked] = useState(false)
   const [likeCount, setLikeCount] = useState(review.like_count || 0)
-  
+
 
 
   async function handleLike() {
@@ -217,7 +219,7 @@ function ReviewCard({ review, currentUserId, onLike }) {
 }
 
 // Main game page 
-function Game() {
+function Game({ user, sqlUser }) {
   const { id } = useParams()
 
   // Core data
@@ -241,6 +243,7 @@ function Game() {
   // Catalog
   const [catalogStatus, setCatalogStatus] = useState('')
   const [addingToCatalog, setAddingToCatalog] = useState(false)
+  const [catalogEntry, setCatalogEntry] = useState(null)
 
   // Playlist modal
   const [showPlaylistModal, setShowPlaylistModal] = useState(false)
@@ -274,8 +277,26 @@ function Game() {
           setPlaylists(myPlaylists)
           setTagFollows(myTagFollows)
         } catch {
-          // not logged in — fine
+          //
         }
+
+        try {
+          const me = await getMe()
+          setCurrentUser(me)
+          const myPlaylists = await getPlaylists(me.id)
+          setPlaylists(myPlaylists)
+          const myTagFollows = await getTagFollows()
+          setTagFollows(myTagFollows)
+
+          // check if game is in catalog
+          const catalog = await getUserCatalog(me.id)
+          const entry = catalog.find(e => e.igdb_id === id)
+          if (entry) {
+            setCatalogEntry(entry)
+            setCatalogStatus(entry.status)
+          }
+        } catch {error}
+
       } catch (err) {
         setError(err.message)
       } finally {
@@ -353,22 +374,23 @@ function Game() {
 
   // Catalog handlers 
   async function handleAddToCatalog() {
-    if (!catalogStatus) return
-    setAddingToCatalog(true)
-    try {
-      await addToCatalog(id, catalogStatus, 0, game.title, game.cover_url)
-      alert('Added to catalog!')
-    } catch (err) {
-      alert(err.message)
-    } finally {
-      setAddingToCatalog(false)
-    }
+  if (!catalogStatus) return
+  setAddingToCatalog(true)
+  try {
+    const result = await addToCatalog(id, catalogStatus, 0, game.title, game.cover_url)
+    setCatalogEntry({ igdb_id: id, status: catalogStatus })
+    alert(result.updated ? `Status updated to ${catalogStatus}` : 'Added to catalog!')
+  } catch (err) {
+    alert(err.message)
+  } finally {
+    setAddingToCatalog(false)
   }
+}
 
   // Playlist handlers 
   async function handleAddToPlaylist(playlistId) {
     try {
-      await addGameToPlaylist(playlistId, id, playlists.length + 1)
+      await addGameToPlaylist(playlistId, id, playlists.length + 1, game.title, game.cover_url)
       setShowPlaylistModal(false)
       alert('Added to playlist!')
     } catch (err) {
@@ -415,7 +437,7 @@ function Game() {
   // JSX 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-
+      <Header user={user} sqlUser={sqlUser}/>
       {/* Hero */}
       <div className="relative">
         {game.screenshots?.[0] && (
@@ -551,7 +573,11 @@ function Game() {
                   disabled={!catalogStatus || addingToCatalog}
                   className="px-4 py-2 text-sm bg-purple-700 text-white rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
                 >
-                  {addingToCatalog ? 'Adding...' : 'Add'}
+                  {addingToCatalog
+                    ? 'Saving...'
+                    : catalogEntry
+                    ? 'Update status'
+                    : 'Add to catalog'}
                 </button>
                 <button
                   onClick={() => setShowPlaylistModal(true)}
@@ -563,7 +589,7 @@ function Game() {
                   to={`/guides/new?igdbId=${id}&gameTitle=${encodeURIComponent(game.title)}&gameCoverUrl=${encodeURIComponent(game.cover_url || '')}`}
                   className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
                 >
-                  ✍ Write Guide
+                  Write Guide
                 </Link>
                 {game.websites?.map(w => (
                   <a

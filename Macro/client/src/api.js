@@ -71,11 +71,20 @@ export const createPlaylist = (title, description, visibility) =>
     body: JSON.stringify({ title, description, visibility }),
   });
 export const getPlaylist = (id) => request(`/playlists/${id}`);
-export const addGameToPlaylist = (playlistId, igdbId, position) =>
+export const addGameToPlaylist = (playlistId, igdbId, position, title, coverUrl) =>
   request(`/playlists/${playlistId}/games`, {
     method: "POST",
-    body: JSON.stringify({ igdbId, position }),
+    body: JSON.stringify({ igdbId, position, title, coverUrl }),
   });
+export const updatePlaylist = (id, title, description, visibility) =>
+  request(`/playlists/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title, description, visibility }),
+  });
+export const deletePlaylist = (id) =>
+  request(`/playlists/${id}`, { method: "DELETE" });
+export const removeGameFromPlaylist = (playlistId, gameId) =>
+  request(`/playlists/${playlistId}/games/${gameId}`, { method: "DELETE" });
 
 // Replies
 export const postReply = (reviewId, body, parentReplyId = null) =>
@@ -191,7 +200,6 @@ export const getGameGuides = (igdbId) =>
 
 
 export async function uploadImage(file, purpose = "review") {
-  // Step 1 — get SAS URL from server
   const { uploadUrl, processedUrl } = await request("/upload/image", {
     method: "POST",
     body: JSON.stringify({
@@ -200,7 +208,7 @@ export async function uploadImage(file, purpose = "review") {
       purpose,
     }),
   });  
-  // Step 2 — upload directly to Blob Storage
+
   await fetch(uploadUrl, {
     method: "PUT",
     headers: {
@@ -210,7 +218,5 @@ export async function uploadImage(file, purpose = "review") {
     body: file,
   });
 
-  // Step 3 — return the processed CDN url
-  // note: the Function processes async so the URL won't be ready instantly
   return processedUrl;
 }

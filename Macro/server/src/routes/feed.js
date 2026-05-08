@@ -16,13 +16,10 @@ async function getUserId(pool, firebaseUid) {
 
 // Helper: log activity 
 export async function logActivity(pool, {
-  userId,
-  type,
-  igdbId,
-  reviewId,
-  replyId,
-  playlistId,
-  guideId,
+  userId, type, igdbId, reviewId, replyId,
+  playlistId, guideId,
+  gameGenres, gamePlatforms, gameThemes,
+  gameTitle, gameCoverUrl,
 }) {
   await pool.request()
     .input("userId", sql.UniqueIdentifier, userId)
@@ -32,9 +29,22 @@ export async function logActivity(pool, {
     .input("replyId", sql.UniqueIdentifier, replyId || null)
     .input("playlistId", sql.UniqueIdentifier, playlistId || null)
     .input("guideId", sql.UniqueIdentifier, guideId || null)
+    .input("gameGenres", sql.NVarChar, gameGenres || null)
+    .input("gamePlatforms", sql.NVarChar, gamePlatforms || null)
+    .input("gameThemes", sql.NVarChar, gameThemes || null)
+    .input("gameTitle", sql.NVarChar, gameTitle || null)
+    .input("gameCoverUrl", sql.NVarChar, gameCoverUrl || null)
     .query(`
-      INSERT INTO activity_log (user_id, type, igdb_id, review_id, reply_id, playlist_id, guide_id)
-      VALUES (@userId, @type, @igdbId, @reviewId, @replyId, @playlistId, @guideId)
+      INSERT INTO activity_log (
+        user_id, type, igdb_id, review_id, reply_id,
+        playlist_id, guide_id, game_genres, game_platforms, game_themes,
+        game_title, game_cover_url
+      )
+      VALUES (
+        @userId, @type, @igdbId, @reviewId, @replyId,
+        @playlistId, @guideId, @gameGenres, @gamePlatforms, @gameThemes,
+        @gameTitle, @gameCoverUrl
+      )
     `);
 }
 
@@ -67,9 +77,8 @@ router.get("/friends", requireAuth, async (req, res) => {
           u.avatar_url as actor_avatar_url,
           r.body as review_body,
           r.rating as review_rating,
-          r.title as review_game_title,
-          r.cover_url as review_game_cover,
-          p.title as playlist_title,
+          COALESCE(r.title, al.game_title) as review_game_title,
+          COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
           g.title as guide_title,
           g.summary as guide_summary,
           g.game_title as guide_game_title,
@@ -79,7 +88,20 @@ router.get("/friends", requireAuth, async (req, res) => {
           lr.title as subject_game_title,
           lr.cover_url as subject_game_cover,
           lu.username as subject_user_username,
-          lu.display_name as subject_user_display_name
+          lu.display_name as subject_user_display_name,
+          ce.title as catalog_game_title,
+          ce.cover_url as catalog_game_cover,
+          p.title as playlist_title,
+          p.id as playlist_id,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
+          (
+            SELECT TOP 4 cover_url
+            FROM playlist_games
+            WHERE playlist_id = p.id
+            AND cover_url IS NOT NULL
+            ORDER BY position ASC
+            FOR JSON PATH
+          ) as playlist_cover_previews_json
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         LEFT JOIN reviews r ON al.review_id = r.id AND al.type = 'review'
@@ -88,6 +110,9 @@ router.get("/friends", requireAuth, async (req, res) => {
         LEFT JOIN likes lk ON al.type = 'like' AND lk.review_id = al.review_id
         LEFT JOIN reviews lr ON lk.review_id = lr.id
         LEFT JOIN users lu ON lr.user_id = lu.id
+        LEFT JOIN catalog_entries ce ON al.user_id = ce.user_id 
+          AND al.igdb_id = ce.igdb_id 
+          AND al.type = 'catalog_add'
         WHERE al.user_id IN (
           SELECT uf1.following_id
           FROM user_follows uf1
@@ -102,7 +127,15 @@ router.get("/friends", requireAuth, async (req, res) => {
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    res.json(result.recordset);
+    const items = result.recordset.map(item => ({
+      ...item,
+      playlist_cover_previews: item.playlist_cover_previews_json
+        ? JSON.parse(item.playlist_cover_previews_json).map(c => c.cover_url)
+        : [],
+      playlist_cover_previews_json: undefined,
+    }));
+
+    res.json(items);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -118,88 +151,41 @@ router.get("/following", requireAuth, async (req, res) => {
     const pool = await getPool();
     const userId = await getUserId(pool, req.user.uid);
 
-    // debug step 1 — what tags does the user follow?
+    // get followed tags as comma separated strings for STRING_SPLIT matching
     const tagResult = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
-      .query("SELECT tag_type, tag_id, tag_name FROM tag_follows WHERE user_id = @userId");
+      .query(`
+        SELECT
+          STRING_AGG(CASE WHEN tag_type = 'genre' THEN tag_id END, ',') as genres,
+          STRING_AGG(CASE WHEN tag_type = 'platform' THEN tag_id END, ',') as platforms,
+          STRING_AGG(CASE WHEN tag_type = 'theme' THEN tag_id END, ',') as themes,
+          STRING_AGG(CASE WHEN tag_type = 'keyword' THEN tag_id END, ',') as keywords,
+          STRING_AGG(CASE WHEN tag_type = 'developer' THEN tag_id END, ',') as developers,
+          STRING_AGG(CASE WHEN tag_type = 'franchise' THEN tag_id END, ',') as franchises
+        FROM tag_follows
+        WHERE user_id = @userId
+      `);
 
-    console.log("Step 1 — followed tags:", tagResult.recordset);
+    const tags = tagResult.recordset[0];
 
-    const followed = tagResult.recordset;
-    if (followed.length === 0) {
-      console.log("No followed tags — returning empty");
+    // if no tags followed at all return empty
+    if (!tags.genres && !tags.platforms && !tags.themes &&
+        !tags.keywords && !tags.developers && !tags.franchises) {
       return res.json([]);
     }
 
-    const followedGenres = followed.filter(f => f.tag_type === 'genre').map(f => f.tag_id);
-    const followedPlatforms = followed.filter(f => f.tag_type === 'platform').map(f => f.tag_id);
-    const followedThemes = followed.filter(f => f.tag_type === 'theme').map(f => f.tag_id);
-    const followedKeywords = followed.filter(f => f.tag_type === 'keyword').map(f => f.tag_id);
-    const followedDevelopers = followed.filter(f => f.tag_type === 'developer').map(f => f.tag_id);
-    const followedFranchises = followed.filter(f => f.tag_type === 'franchise').map(f => f.tag_id);
-
-    console.log("Step 2 — genres:", followedGenres, "platforms:", followedPlatforms);
-
-    // debug step 3 — test cosmos query with just one tag type first
-    // temporarily simplified to just genres to isolate the issue
-    let followedGames = [];
-    if (followedGenres.length > 0) {
-      const genreParams = followedGenres.map((_, i) => `@genre${i}`).join(',');
-      const { resources } = await gamesContainer.items
-        .query({
-          query: `SELECT c.igdb_id FROM c WHERE EXISTS(SELECT VALUE g FROM g IN c.genres WHERE g.id IN (${genreParams}))`,
-          parameters: followedGenres.map((id, i) => ({ name: `@genre${i}`, value: id })),
-        })
-        .fetchAll();
-      followedGames = resources;
-      console.log(`Step 3 — games matching followed genres: ${followedGames.length}`);
-    }
-
-    if (followedPlatforms.length > 0 && followedGames.length === 0) {
-      const platParams = followedPlatforms.map((_, i) => `@plat${i}`).join(',');
-      const { resources } = await gamesContainer.items
-        .query({
-          query: `SELECT c.igdb_id FROM c WHERE EXISTS(SELECT VALUE p FROM p IN c.platforms WHERE p.id IN (${platParams}))`,
-          parameters: followedPlatforms.map((id, i) => ({ name: `@plat${i}`, value: id })),
-        })
-        .fetchAll();
-      followedGames = resources;
-      console.log(`Step 3b — games matching followed platforms: ${followedGames.length}`);
-    }
-
-    if (followedGames.length === 0) {
-      console.log("Step 3 — no matching games in Cosmos — returning empty");
-      return res.json([]);
-    }
-
-    // debug step 4 — check activity log
-    const activityCheck = await pool.request()
-      .query(`
-        SELECT TOP 5 type, igdb_id, created_at
-        FROM activity_log
-        ORDER BY created_at DESC
-      `);
-    console.log("Step 4 — recent activity log entries:", activityCheck.recordset);
-
-    const igdbIdList = followedGames.slice(0, 500).map(g => g.igdb_id).join(',');
-    console.log(`Step 5 — igdbIdList sample (first 100 chars): ${igdbIdList.substring(0, 100)}`);
-
-    // debug step 5 — check how many activity entries match these games
-    const matchCheck = await pool.request()
-      .input("igdbIdList", sql.NVarChar(sql.MAX), igdbIdList)
-      .query(`
-        SELECT COUNT(*) as count
-        FROM activity_log
-        WHERE igdb_id IN (SELECT value FROM STRING_SPLIT(@igdbIdList, ','))
-      `);
-    console.log("Step 6 — activity entries matching followed games:", matchCheck.recordset[0].count);
+    const genreList = tags.genres || '';
+    const platformList = tags.platforms || '';
+    const themeList = tags.themes || '';
 
     const result = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("pageSize", sql.Int, PAGE_SIZE)
       .input("offset", sql.Int, offset)
       .input("viralThreshold", sql.Int, VIRAL_THRESHOLD)
-      .input("igdbIdList", sql.NVarChar(sql.MAX), igdbIdList)
+      .input("genreList", sql.NVarChar, genreList)
+      .input("platformList", sql.NVarChar, platformList)
+      .input("themeList", sql.NVarChar, themeList)
       .query(`
         SELECT
           al.id,
@@ -215,8 +201,19 @@ router.get("/following", requireAuth, async (req, res) => {
           u.avatar_url as actor_avatar_url,
           r.body as review_body,
           r.rating as review_rating,
-          r.title as review_game_title,
-          r.cover_url as review_game_cover,
+          COALESCE(r.title, al.game_title) as review_game_title,
+          COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
+          p.title as playlist_title,
+          p.id as playlist_id,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
+          (
+            SELECT TOP 4 cover_url
+            FROM playlist_games
+            WHERE playlist_id = p.id
+            AND cover_url IS NOT NULL
+            ORDER BY position ASC
+            FOR JSON PATH
+          ) as playlist_cover_previews_json,
           g.title as guide_title,
           g.summary as guide_summary,
           g.game_title as guide_game_title,
@@ -240,12 +237,26 @@ router.get("/following", requireAuth, async (req, res) => {
         JOIN users u ON al.user_id = u.id
         LEFT JOIN reviews r ON al.review_id = r.id
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-        WHERE al.igdb_id IN (
-          SELECT value FROM STRING_SPLIT(@igdbIdList, ',')
+        LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
+        WHERE (
+          -- match genres/platforms/themes tags
+          (@genreList != '' AND EXISTS (
+            SELECT 1 FROM STRING_SPLIT(al.game_genres, ',') sg
+            WHERE sg.value IN (SELECT value FROM STRING_SPLIT(@genreList, ','))
+          ))
+          OR
+          (@platformList != '' AND EXISTS (
+            SELECT 1 FROM STRING_SPLIT(al.game_platforms, ',') sp
+            WHERE sp.value IN (SELECT value FROM STRING_SPLIT(@platformList, ','))
+          ))
+          OR
+          (@themeList != '' AND EXISTS (
+            SELECT 1 FROM STRING_SPLIT(al.game_themes, ',') st
+            WHERE st.value IN (SELECT value FROM STRING_SPLIT(@themeList, ','))
+          ))
         )
-        AND al.user_id != @userId
-        AND (
-          EXISTS (
+        -- NEW: Ensure catalog_adds only show for mutual friends, never for viral Discovery
+        AND (al.type != 'catalog_add' OR EXISTS (
             SELECT 1 FROM user_follows uf1
             WHERE uf1.follower_id = @userId
             AND uf1.following_id = al.user_id
@@ -254,12 +265,27 @@ router.get("/following", requireAuth, async (req, res) => {
               WHERE uf2.follower_id = al.user_id
               AND uf2.following_id = @userId
             )
+        ))
+        AND (
+          -- friends see everything including catalog adds
+          EXISTS (
+            SELECT 1 FROM user_follows uf1
+            WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
+            AND EXISTS (
+              SELECT 1 FROM user_follows uf2
+              WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
+            )
           )
-          OR (
+          OR
+          -- non-friends only see reviews and guides if viral, never catalog adds
+          (
             al.type != 'catalog_add'
             AND (
-              (SELECT COUNT(*) FROM likes WHERE review_id = al.review_id) +
-              (SELECT COUNT(*) FROM replies WHERE review_id = al.review_id)
+              (
+                SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
+              ) + (
+                SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
+              )
             ) >= @viralThreshold
           )
         )
@@ -267,8 +293,15 @@ router.get("/following", requireAuth, async (req, res) => {
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    console.log(`Step 7 — final result count: ${result.recordset.length}`);
-    res.json(result.recordset);
+    const items = result.recordset.map(item => ({
+      ...item,
+      playlist_cover_previews: item.playlist_cover_previews_json
+        ? JSON.parse(item.playlist_cover_previews_json).map(c => c.cover_url)
+        : [],
+      playlist_cover_previews_json: undefined,
+    }));
+
+    res.json(items);
   } catch (err) {
     console.error("Following feed error:", err);
     res.status(500).json({ error: err.message });
@@ -405,14 +438,17 @@ router.get("/trending", requireAuth, async (req, res) => {
           r.rating as review_rating,
           r.title as review_game_title,
           r.cover_url as review_game_cover,
+          al.guide_id,
           g.title as guide_title,
-          g.summary as guide_summary
+          g.summary as guide_summary,
+          g.game_title as guide_game_title,
+          g.game_cover_url as guide_game_cover
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         LEFT JOIN reviews r ON al.review_id = r.id AND al.type = 'review'
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
         WHERE al.igdb_id IN (${actParams})
-        AND al.type IN ('review', 'catalog_add', 'guide_publish')
+        AND al.type IN ('review', 'guide_publish')
         AND al.created_at > DATEADD(day, -7, GETUTCDATE())
         ORDER BY al.created_at DESC
       `);

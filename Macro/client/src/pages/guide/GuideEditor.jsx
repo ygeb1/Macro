@@ -155,8 +155,9 @@ function BlockEditor({ block, onChange, onDelete, onMoveUp, onMoveDown }) {
               <div className="relative aspect-video rounded-lg overflow-hidden bg-black">
                 {block.source === 'youtube' && (
                   <iframe
-                    src={`https://www.youtube.com/embed/${block.videoId}`}
+                    src={`https://www.youtube-nocookie.com/embed/${block.videoId}`}
                     className="w-full h-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
                   />
                 )}

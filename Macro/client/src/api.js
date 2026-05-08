@@ -191,7 +191,6 @@ export const getGameGuides = (igdbId) =>
 
 
 export async function uploadImage(file, purpose = "review") {
-  // Step 1 — get SAS URL from server
   const { uploadUrl, processedUrl } = await request("/upload/image", {
     method: "POST",
     body: JSON.stringify({
@@ -200,7 +199,7 @@ export async function uploadImage(file, purpose = "review") {
       purpose,
     }),
   });  
-  // Step 2 — upload directly to Blob Storage
+
   await fetch(uploadUrl, {
     method: "PUT",
     headers: {
@@ -210,7 +209,5 @@ export async function uploadImage(file, purpose = "review") {
     body: file,
   });
 
-  // Step 3 — return the processed CDN url
-  // note: the Function processes async so the URL won't be ready instantly
   return processedUrl;
 }

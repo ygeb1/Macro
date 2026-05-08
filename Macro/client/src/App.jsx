@@ -32,7 +32,7 @@ function App() {
           try {
             const me = await getMe()
             setSqlUser(me)
-          } catch(err) {
+          } catch (err){
             console.log(err)
             setSqlUser(null)
           }
@@ -60,15 +60,18 @@ function App() {
     <div>
       <BrowserRouter>
         <Routes>
-          <Route path="/users/:id" element={<UserProfile user={user} />} />
+          <Route path="/users/:id" element={<UserProfile user={user} sqlUser={sqlUser} />} />
 
-          <Route path="/guides/:id" element={<GuidePage user={user} />} />
+          <Route path="/guides/:id" element={<GuidePage user={user} sqlUser={sqlUser}/>} />
           <Route path="/guides/:id/edit" element={
-            user ? <GuideEditor /> : <Navigate to="/login" replace />
+            user ? <GuideEditor user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
           } />
           <Route path="/guides/new" element={
-            user ? <GuideEditor /> : <Navigate to="/login" replace />
+            user ? <GuideEditor user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
           } />
+
+
+
           <Route path="/profile" element={
             user ? <MyProfile /> : <Navigate to="/login" replace />
           } />
@@ -77,10 +80,10 @@ function App() {
             user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
           }/>
           <Route path="/dashboard" element={
-            user ? <Dashboard user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
+            user ? <Dashboard user={user} sqlUser={sqlUser} /> : <Navigate to="/login" replace />
           } />
           <Route path="/games/:id" element={<Game user={user} sqlUser={sqlUser}/>} />
-          <Route path="/search" element={<Search user={user} sqlUser={sqlUser}/>} />
+          <Route path="/search" element={<Search />} />
           <Route path="/dashboard" element={
             user ? (
               <div className="bg">
@@ -99,7 +102,7 @@ function App() {
           }/>
 
           <Route path="/profile" element={
-            user ? <Profile user={user}/> : <Navigate to="/login" replace />
+            user ? <Profile user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
           }/>
 
         </Routes>

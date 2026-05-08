@@ -77,8 +77,8 @@ import playlistsRouter from "./routes/playlists.js";
 import feedRouter from "./routes/feed.js";
 import followsRouter from "./routes/follows.js";
 import guidesRouter from "./routes/guides.js";
-
-
+import uploadRouter from "./routes/upload.js";
+ 
 
 app.use("/guides", guidesRouter);
 
@@ -90,6 +90,7 @@ app.use("/playlists", playlistsRouter);
 //app.use("/friends", friendsRouter);
 app.use("/feed", feedRouter);
 app.use("/follows", followsRouter);
+app.use("/upload", uploadRouter);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

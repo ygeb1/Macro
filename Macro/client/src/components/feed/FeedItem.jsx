@@ -12,27 +12,27 @@ function FeedItem({ item }) {
     review_game_cover,
     review_body,
     review_rating,
-    subject_game_title,
-    subject_review_body,
-    subject_user_username,
-    subject_user_display_name,
-    playlist_title,
+    guide_title,
+    guide_summary,
+    guide_id,
+    guide_game_title,
+    guide_game_cover,
     created_at,
     is_friend,
   } = item
 
   const actorName = actor_display_name || actor_username
-  const gameTitle = review_game_title || subject_game_title
+  const gameTitle = review_game_title || guide_game_title
+  const gameCover = review_game_cover || guide_game_cover
 
   function getActionText() {
     switch (type) {
       case 'review': return 'reviewed'
-      case 'catalog_add': return 'added to catalog'
+      case 'catalog_add': return 'added to their catalog'
       case 'like': return 'liked a review of'
       case 'reply': return 'replied to a review of'
-      case 'playlist_create': return 'created playlist'
-      case 'playlist_add': return 'added a game to'
       case 'guide_publish': return 'published a guide for'
+      case 'playlist_create': return 'created a playlist'
       default: return 'did something with'
     }
   }
@@ -72,7 +72,8 @@ function FeedItem({ item }) {
               {actorName}
             </Link>
             <span className="text-zinc-500">{getActionText()}</span>
-            {gameTitle && (
+
+            {gameTitle && type !== 'guide_publish' && (
               <Link
                 to={`/games/${igdb_id}`}
                 className="text-[#B68EDA] font-medium hover:underline truncate"
@@ -80,18 +81,38 @@ function FeedItem({ item }) {
                 {gameTitle}
               </Link>
             )}
-            {playlist_title && (
-              <span className="text-[#B68EDA] font-medium">{playlist_title}</span>
+
+
+            {type === 'guide_publish' && (
+              <span className="flex items-center gap-1 truncate">
+                {gameTitle && guide_id &&(
+                  <Link
+                    to={`/games/${igdb_id}`}
+                    className="text-[#B68EDA] font-medium hover:underline"
+                  >
+                    {gameTitle}
+                  </Link>
+                )}
+                {gameTitle && guide_title && <span className="text-zinc-500">:</span>}
+                {guide_title && (
+                  <Link
+                    to={`/guides/${guide_id}`}
+                    className="text-[#B68EDA] font-medium hover:underline"
+                  >
+                    {guide_title}
+                  </Link>
+                )}
+              </span>
             )}
           </div>
           <span className="text-zinc-600 text-xs">{timeAgo(created_at)}</span>
         </div>
 
         {/* Game cover thumbnail */}
-        {review_game_cover && (
+        {gameCover && (
           <Link to={`/games/${igdb_id}`} className="shrink-0">
             <img
-              src={review_game_cover}
+              src={gameCover}
               alt={gameTitle}
               className="w-10 h-14 object-cover rounded-lg"
             />
@@ -104,7 +125,8 @@ function FeedItem({ item }) {
         <div className="ml-12">
           {review_rating && (
             <span className="text-white font-bold text-sm">
-              {review_rating}<span className="text-zinc-500">/10</span>
+              {review_rating}
+              <span className="text-zinc-500">/10</span>
             </span>
           )}
           {review_body && (
@@ -114,32 +136,31 @@ function FeedItem({ item }) {
           )}
         </div>
       )}
-      {type === 'guide_publish' && item.guide_title && (
-        <div className="ml-12 mt-2">
-          <Link
-            to={`/guides/${item.guide_id}`}
-            className="block bg-zinc-800/50 rounded-lg p-3 hover:bg-zinc-800 transition-colors"
-          >
-            <p className="text-white text-sm font-medium">{item.guide_title}</p>
-            {item.guide_summary && (
-              <p className="text-zinc-500 text-xs mt-1 line-clamp-2">{item.guide_summary}</p>
-            )}
-          </Link>
-        </div>
-      )}
-      {/* Like/reply subject preview */}
-      {(type === 'like' || type === 'reply') && subject_review_body && (
-        <div className="ml-12 mt-2 pl-3 border-l-2 border-purple-900/40">
-          <p className="text-zinc-500 text-xs mb-1">
-            {subject_user_display_name || subject_user_username}'s review
-          </p>
-          <p className="text-zinc-400 text-sm line-clamp-2">
-            {subject_review_body}
-          </p>
+
+      {/* Catalog add */}
+      {type === 'catalog_add' && gameTitle && (
+        <div className="ml-12 mt-1">
+          <span className="text-zinc-500 text-xs">
+            Added to catalog
+          </span>
         </div>
       )}
 
-      {/* Viral badge for non-friend content in following feed */}
+      {/* Guide content */}
+      {type === 'guide_publish' && guide_summary && (
+        <div className="ml-12 mt-2">
+          <Link
+            to={`/guides/${guide_id}`}
+            className="block bg-zinc-800/50 rounded-lg p-3 hover:bg-zinc-800 transition-colors"
+          >
+            <p className="text-zinc-500 text-xs mt-1 line-clamp-2">
+              {guide_summary}
+            </p>
+          </Link>
+        </div>
+      )}
+
+      {/* Viral badge */}
       {is_friend === 0 && (
         <div className="ml-12 mt-2">
           <span className="text-xs text-purple-400 bg-purple-900/20 px-2 py-0.5 rounded-full">

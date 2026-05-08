@@ -91,8 +91,8 @@ router.get("/:id", async (req, res) => {
       .input("id", sql.UniqueIdentifier, req.params.id)
       .query(`
         SELECT g.*, u.username, u.display_name, u.avatar_url,
-          (SELECT COUNT(*) FROM guide_likes WHERE guide_id = g.id) as like_count,
-          (SELECT COUNT(*) FROM guide_comments WHERE guide_id = g.id) as comment_count
+          CAST((SELECT COUNT(*) FROM guide_likes WHERE guide_id = g.id) AS INT) as like_count,
+          CAST((SELECT COUNT(*) FROM guide_comments WHERE guide_id = g.id) AS INT) as comment_count
         FROM guides g
         JOIN users u ON g.author_id = u.id
         WHERE g.id = @id

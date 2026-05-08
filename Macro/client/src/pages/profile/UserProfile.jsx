@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, useNavigate } from 'react-router-dom'
+import { heroImg, } from '../../assets/assets.js'
 import {
   getUser,
   getUserCatalog,
@@ -8,7 +9,10 @@ import {
   followUser,
   unfollowUser,
   getFollowStatus,
+  getGuides,
 } from '../../api'
+import {Button} from "@material-tailwind/react";
+
 
 const STATUS_LABELS = {
   playing: 'Playing',
@@ -18,11 +22,13 @@ const STATUS_LABELS = {
 }
 
 function UserProfile({ user: currentUser }) {
+  const nav = useNavigate();
   const { id } = useParams()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
+  const [guides, setGuides] = useState([])
   const [followStatus, setFollowStatus] = useState({
     is_following: false,
     follows_you: false,
@@ -38,23 +44,26 @@ function UserProfile({ user: currentUser }) {
   useEffect(() => {
     async function load() {
       try {
-        const [profileData, catalogData, reviewsData, playlistsData] =
+        const [profileData, catalogData, reviewsData, playlistsData, guidesData] =
           await Promise.all([
             getUser(id),
             getUserCatalog(id),
             getUserReviews(id),
             getPlaylists(id),
+            getGuides({ userId: id }),
           ])
         setProfile(profileData)
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
+        setGuides(guidesData)
 
         if (currentUser) {
           try {
             const status = await getFollowStatus(id)
             setFollowStatus(status)
-          } catch {error}
+          } catch {console.error();
+          }
         }
       } catch (err) {
         setError(err.message)
@@ -114,11 +123,14 @@ function UserProfile({ user: currentUser }) {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-
+      
       {/* Profile header */}
       <div className="bg-[#160f20] border-b border-purple-900/30">
+        
         <div className="max-w-5xl mx-auto px-6 py-8 flex items-start gap-6">
-
+          <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
+            <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
+          </div>
           {/* Avatar */}
           <div className="shrink-0">
             {profile.avatar_url ? (
@@ -163,7 +175,7 @@ function UserProfile({ user: currentUser }) {
             )}
 
             {/* Stats */}
-            <div className="flex gap-6 mt-4 text-sm">
+            <div className="flex gap-6 mt-4 text-sm flex-wrap">
               <div>
                 <span className="text-white font-bold">{catalog.length}</span>
                 <span className="text-zinc-500 ml-1">games</span>
@@ -171,6 +183,10 @@ function UserProfile({ user: currentUser }) {
               <div>
                 <span className="text-white font-bold">{reviews.length}</span>
                 <span className="text-zinc-500 ml-1">reviews</span>
+              </div>
+              <div>
+                <span className="text-white font-bold">{guides.length}</span>
+                <span className="text-zinc-500 ml-1">guides</span>
               </div>
               <div>
                 <span className="text-white font-bold">{playlists.length}</span>
@@ -227,12 +243,12 @@ function UserProfile({ user: currentUser }) {
         </div>
 
         {/* Tabs */}
-        <div className="max-w-5xl mx-auto px-6 flex gap-1">
-          {['catalog', 'reviews', 'playlists'].map(tab => (
+        <div className="max-w-5xl mx-auto px-6 flex gap-1 overflow-x-auto">
+          {['catalog', 'reviews', 'guides', 'playlists'].map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
-              className={`px-5 py-3 text-sm font-medium capitalize transition-colors border-b-2 ${
+              className={`px-5 py-3 text-sm font-medium capitalize transition-colors border-b-2 shrink-0 ${
                 activeTab === tab
                   ? 'border-purple-500 text-white'
                   : 'border-transparent text-zinc-500 hover:text-zinc-300'
@@ -317,6 +333,58 @@ function UserProfile({ user: currentUser }) {
                   <p className="text-zinc-600 text-xs mt-2">
                     {new Date(review.created_at).toLocaleDateString()}
                   </p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Guides tab */}
+        {activeTab === 'guides' && (
+          <div className="space-y-3">
+            {guides.length === 0 ? (
+              <p className="text-zinc-500 text-sm">No guides yet.</p>
+            ) : (
+              guides.map(guide => (
+                <div
+                  key={guide.id}
+                  className="bg-[#1a1025] rounded-xl border border-purple-900/30 hover:border-purple-900/50 transition-colors overflow-hidden"
+                >
+                  <div className="flex items-start gap-4 p-4">
+                    {guide.game_cover_url && (
+                      <img
+                        src={guide.game_cover_url}
+                        alt={guide.game_title}
+                        className="w-10 h-14 object-cover rounded-lg shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <Link
+                        to={`/games/${guide.igdb_id}`}
+                        className="text-zinc-500 text-xs hover:text-zinc-400 transition-colors"
+                      >
+                        {guide.game_title}
+                      </Link>
+                      <Link
+                        to={`/guides/${guide.id}`}
+                        className="block text-white font-medium hover:text-[#B68EDA] transition-colors truncate mt-0.5"
+                      >
+                        {guide.title}
+                      </Link>
+                      {guide.summary && (
+                        <p className="text-zinc-500 text-sm mt-1 line-clamp-2">
+                          {guide.summary}
+                        </p>
+                      )}
+                      <div className="flex items-center gap-4 mt-2 text-xs text-zinc-600">
+                        <span>
+                          {new Date(guide.created_at).toLocaleDateString()}
+                        </span>
+                        <span>{guide.view_count || 0} views</span>
+                        <span>♥ {guide.like_count || 0}</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               ))
             )}

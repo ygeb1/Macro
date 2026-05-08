@@ -1,5 +1,6 @@
 import { useState, useEffect, /*useCallback,*/ useRef } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import Header from '../../components/header/header'
 import {
   getGuide,
   createGuide,
@@ -362,7 +363,7 @@ function ChapterEditor({ chapter, onChange, onDelete, onMoveUp, onMoveDown }) {
 }
 
 // Main editor 
-function GuideEditor() {
+function GuideEditor( user, sqlUser) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -523,7 +524,7 @@ function GuideEditor() {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-
+      <Header user={user} sqlUser={sqlUser}/>
       {/* Toolbar */}
       <div className="sticky top-0 z-20 bg-[#160f20] border-b border-purple-900/30 px-6 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">

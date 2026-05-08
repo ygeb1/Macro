@@ -1,6 +1,6 @@
 import express from "express";
 import sql from "mssql";
-import { getPool, requireAuth } from "../index.js";
+import { gamesContainer, getPool, requireAuth } from "../index.js";
 import { logActivity } from "./feed.js";
 
 
@@ -134,6 +134,42 @@ router.post("/me/catalog", requireAuth, async (req, res) => {
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
 
+    // check if already in catalog
+    const existing = await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("igdbId", sql.NVarChar, igdbId)
+      .query(`
+        SELECT id, status FROM catalog_entries
+        WHERE user_id = @userId AND igdb_id = @igdbId
+      `);
+
+    if (existing.recordset.length > 0) {
+      // update status instead of inserting duplicate
+      await pool.request()
+        .input("userId", sql.UniqueIdentifier, userId)
+        .input("igdbId", sql.NVarChar, igdbId)
+        .input("status", sql.NVarChar, status)
+        .query(`
+          UPDATE catalog_entries
+          SET status = @status
+          WHERE user_id = @userId AND igdb_id = @igdbId
+        `);
+      return res.json({ message: "Catalog entry updated", updated: true });
+    }
+
+    // fetch game tags from cosmos
+    let gameGenres = null, gamePlatforms = null, gameThemes = null;
+    try {
+      const { resource: gameDoc } = await gamesContainer
+        .item(igdbId, igdbId)
+        .read();
+      if (gameDoc) {
+        gameGenres = gameDoc.genres?.map(g => g.id).join(',') || null;
+        gamePlatforms = gameDoc.platforms?.map(p => p.id).join(',') || null;
+        gameThemes = gameDoc.themes?.map(t => t.id).join(',') || null;
+      }
+    } catch {}
+
     await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("igdbId", sql.NVarChar, igdbId)
@@ -146,13 +182,18 @@ router.post("/me/catalog", requireAuth, async (req, res) => {
         VALUES (@userId, @igdbId, @status, @playHours, @title, @coverUrl)
       `);
 
-    await logActivity(pool, {   // ← log after insert
+    await logActivity(pool, {
       userId,
       type: 'catalog_add',
       igdbId,
+      gameGenres,
+      gamePlatforms,
+      gameThemes,
+      gameTitle: title || null,
+      gameCoverUrl: coverUrl || null,
     });
 
-    res.status(201).json({ message: "Game added to catalog" });
+    res.status(201).json({ message: "Game added to catalog", updated: false });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

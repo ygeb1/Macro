@@ -79,7 +79,6 @@ router.get("/friends", requireAuth, async (req, res) => {
           r.rating as review_rating,
           COALESCE(r.title, al.game_title) as review_game_title,
           COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
-          p.title as playlist_title,
           g.title as guide_title,
           g.summary as guide_summary,
           g.game_title as guide_game_title,
@@ -91,7 +90,18 @@ router.get("/friends", requireAuth, async (req, res) => {
           lu.username as subject_user_username,
           lu.display_name as subject_user_display_name,
           ce.title as catalog_game_title,
-          ce.cover_url as catalog_game_cover
+          ce.cover_url as catalog_game_cover,
+          p.title as playlist_title,
+          p.id as playlist_id,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
+          (
+            SELECT TOP 4 cover_url
+            FROM playlist_games
+            WHERE playlist_id = p.id
+            AND cover_url IS NOT NULL
+            ORDER BY position ASC
+            FOR JSON PATH
+          ) as playlist_cover_previews_json
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         LEFT JOIN reviews r ON al.review_id = r.id AND al.type = 'review'
@@ -117,7 +127,15 @@ router.get("/friends", requireAuth, async (req, res) => {
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    res.json(result.recordset);
+    const items = result.recordset.map(item => ({
+      ...item,
+      playlist_cover_previews: item.playlist_cover_previews_json
+        ? JSON.parse(item.playlist_cover_previews_json).map(c => c.cover_url)
+        : [],
+      playlist_cover_previews_json: undefined,
+    }));
+
+    res.json(items);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -185,6 +203,17 @@ router.get("/following", requireAuth, async (req, res) => {
           r.rating as review_rating,
           COALESCE(r.title, al.game_title) as review_game_title,
           COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
+          p.title as playlist_title,
+          p.id as playlist_id,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
+          (
+            SELECT TOP 4 cover_url
+            FROM playlist_games
+            WHERE playlist_id = p.id
+            AND cover_url IS NOT NULL
+            ORDER BY position ASC
+            FOR JSON PATH
+          ) as playlist_cover_previews_json,
           g.title as guide_title,
           g.summary as guide_summary,
           g.game_title as guide_game_title,
@@ -208,6 +237,7 @@ router.get("/following", requireAuth, async (req, res) => {
         JOIN users u ON al.user_id = u.id
         LEFT JOIN reviews r ON al.review_id = r.id
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
+        LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
         WHERE (
           -- match genres/platforms/themes tags
           (@genreList != '' AND EXISTS (
@@ -263,7 +293,15 @@ router.get("/following", requireAuth, async (req, res) => {
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    res.json(result.recordset);
+    const items = result.recordset.map(item => ({
+      ...item,
+      playlist_cover_previews: item.playlist_cover_previews_json
+        ? JSON.parse(item.playlist_cover_previews_json).map(c => c.cover_url)
+        : [],
+      playlist_cover_previews_json: undefined,
+    }));
+
+    res.json(items);
   } catch (err) {
     console.error("Following feed error:", err);
     res.status(500).json({ error: err.message });

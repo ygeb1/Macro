@@ -12,6 +12,7 @@ import {
   getGuides,
 } from '../../api'
 import {Button} from "@material-tailwind/react";
+import PlaylistCard from '../../components/PlaylistCard'
 
 
 const STATUS_LABELS = {
@@ -393,26 +394,15 @@ function UserProfile({ user: currentUser }) {
 
         {/* Playlists tab */}
         {activeTab === 'playlists' && (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            {playlists.length === 0 ? (
-              <p className="text-zinc-500 text-sm col-span-3">No playlists yet.</p>
-            ) : (
-              playlists.map(playlist => (
-                <Link
-                  key={playlist.id}
-                  to={`/playlists/${playlist.id}`}
-                  className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30 hover:border-purple-500/50 transition-colors"
-                >
-                  <h4 className="text-white font-medium">{playlist.title}</h4>
-                  {playlist.description && (
-                    <p className="text-zinc-500 text-sm mt-1 line-clamp-2">
-                      {playlist.description}
-                    </p>
-                  )}
-                </Link>
-              ))
-            )}
-          </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+          {playlists.length === 0 ? (
+            <p className="text-zinc-500 text-sm col-span-3">No playlists yet.</p>
+          ) : (
+            playlists.map(playlist => (
+              <PlaylistCard key={playlist.id} playlist={playlist} />
+            ))
+          )}
+        </div>
         )}
       </div>
     </div>

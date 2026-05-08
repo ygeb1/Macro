@@ -1,0 +1,272 @@
+import { useState, useEffect } from 'react'
+import { useParams, useNavigate, Link } from 'react-router-dom'
+import { getPlaylist, updatePlaylist, deletePlaylist, removeGameFromPlaylist } from '../../api'
+import { heroImg, } from '../../assets/assets.js'
+import {Button} from "@material-tailwind/react";
+
+function PlaylistEditPage({ /*user,*/ sqlUser }) {
+  const { id } = useParams()
+  const navigate = useNavigate()
+    const nav = useNavigate();
+
+
+  const [playlist, setPlaylist] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(null)
+
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [visibility, setVisibility] = useState('public')
+  const [games, setGames] = useState([])
+  const [removingGame, setRemovingGame] = useState(null)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+
+  useEffect(() => {
+    async function load() {
+      try {
+        const data = await getPlaylist(id)
+        // Redirect if not owner
+        if (sqlUser && data.user_id !== sqlUser.id) {
+          navigate(`/playlists/${id}`, { replace: true })
+          return
+        }
+        setPlaylist(data)
+        setTitle(data.title || '')
+        setDescription(data.description || '')
+        setVisibility(data.visibility || 'public')
+        setGames(data.games || [])
+      } catch (err) {
+        setError(err.message)
+      } finally {
+        setLoading(false)
+      }
+    }
+    load()
+  }, [id, sqlUser])
+
+  async function handleSave(e) {
+    e.preventDefault()
+    if (!title.trim()) return
+    setSaving(true)
+    try {
+      await updatePlaylist(id, title.trim(), description.trim() || null, visibility)
+      navigate(`/playlists/${id}`)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleRemoveGame(gameId) {
+    setRemovingGame(gameId)
+    try {
+      await removeGameFromPlaylist(id, gameId)
+      setGames(prev => prev.filter(g => g.id !== gameId))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setRemovingGame(null)
+    }
+  }
+
+  async function handleDelete() {
+    try {
+      await deletePlaylist(id)
+      navigate('/profile')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  if (loading) return (
+    <div className="flex justify-center items-center min-h-screen text-[#B68EDA]">
+      Loading...
+    </div>
+  )
+
+  if (error) return (
+    <div className="flex justify-center items-center min-h-screen text-red-400">
+      Error: {error}
+    </div>
+  )
+
+  if (!playlist) return null
+
+  return (
+    <div className="min-h-screen bg-[#0e0a15] text-white">
+
+      {/* Header */}
+      <div className="bg-[#160f20] border-b border-purple-900/30">
+        <div className="max-w-2xl mx-auto px-6 py-6 flex items-center justify-between">
+            <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
+                    <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
+                </div>
+          <div className="flex items-center gap-3">
+            <Link
+              to={`/playlists/${id}`}
+              className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+              </svg>
+            </Link>
+            <h1 className="text-xl font-bold text-white">Edit Playlist</h1>
+          </div>
+          <button
+            onClick={() => setShowDeleteConfirm(true)}
+            className="text-sm text-red-500 hover:text-red-400 transition-colors"
+          >
+            Delete playlist
+          </button>
+        </div>
+      </div>
+
+      <div className="max-w-2xl mx-auto px-6 py-8 space-y-8">
+
+        {/* Metadata form */}
+        <form onSubmit={handleSave} className="space-y-5">
+          <div>
+            <label className="block text-sm text-zinc-400 mb-1.5">Title</label>
+            <input
+              type="text"
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              maxLength={100}
+              required
+              className="w-full bg-[#160f20] border border-purple-900/40 rounded-xl px-4 py-2.5 text-white placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors"
+              placeholder="Playlist title"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm text-zinc-400 mb-1.5">Description</label>
+            <textarea
+              value={description}
+              onChange={e => setDescription(e.target.value)}
+              rows={3}
+              maxLength={500}
+              className="w-full bg-[#160f20] border border-purple-900/40 rounded-xl px-4 py-2.5 text-white placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors resize-none"
+              placeholder="Optional description"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm text-zinc-400 mb-1.5">Visibility</label>
+            <div className="flex gap-3">
+              {['public', 'private'].map(v => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setVisibility(v)}
+                  className={`px-4 py-2 rounded-lg border text-sm capitalize transition-colors ${
+                    visibility === v
+                      ? 'bg-purple-900/30 border-purple-500 text-purple-300'
+                      : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {error && (
+            <p className="text-red-400 text-sm">{error}</p>
+          )}
+
+          <div className="flex gap-3 pt-1">
+            <button
+              type="submit"
+              disabled={saving || !title.trim()}
+              className="px-5 py-2 bg-purple-700 hover:bg-purple-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl text-sm font-medium transition-colors"
+            >
+              {saving ? 'Saving…' : 'Save changes'}
+            </button>
+            <Link
+              to={`/playlists/${id}`}
+              className="px-5 py-2 border border-zinc-700 hover:border-zinc-500 rounded-xl text-sm text-zinc-400 transition-colors"
+            >
+              Cancel
+            </Link>
+          </div>
+        </form>
+
+        {/* Games list */}
+        {games.length > 0 && (
+          <div>
+            <h2 className="text-sm text-zinc-400 mb-3">Games ({games.length})</h2>
+            <div className="space-y-2">
+              {games.map((game, i) => (
+                <div
+                  key={game.id}
+                  className="flex items-center gap-4 bg-[#160f20] border border-purple-900/20 rounded-xl p-3"
+                >
+                  <span className="text-zinc-700 text-sm w-6 text-center shrink-0">{i + 1}</span>
+
+                  {game.cover_url ? (
+                    <img
+                      src={game.cover_url}
+                      alt={game.title}
+                      className="w-10 h-14 object-cover rounded-lg shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-14 bg-purple-900/20 rounded-lg shrink-0 flex items-center justify-center text-zinc-700 text-xs">?</div>
+                  )}
+
+                  <div className="flex-1 min-w-0">
+                    <p className="text-white text-sm font-medium truncate">{game.title || game.igdb_id}</p>
+                  </div>
+
+                  <button
+                    onClick={() => handleRemoveGame(game.id)}
+                    disabled={removingGame === game.id}
+                    className="text-zinc-600 hover:text-red-400 disabled:opacity-40 transition-colors shrink-0 p-1"
+                    title="Remove from playlist"
+                  >
+                    {removingGame === game.id ? (
+                      <span className="text-xs">…</span>
+                    ) : (
+                      <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Delete confirmation modal */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 px-4">
+          <div className="bg-[#160f20] border border-purple-900/40 rounded-2xl p-6 max-w-sm w-full space-y-4">
+            <h2 className="text-lg font-bold text-white">Delete playlist?</h2>
+            <p className="text-zinc-400 text-sm">
+              This will permanently delete <span className="text-white">"{playlist.title}"</span> and remove all its games. This can't be undone.
+            </p>
+            <div className="flex gap-3 pt-1">
+              <button
+                onClick={handleDelete}
+                className="px-4 py-2 bg-red-700 hover:bg-red-600 rounded-xl text-sm font-medium transition-colors"
+              >
+                Delete
+              </button>
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                className="px-4 py-2 border border-zinc-700 hover:border-zinc-500 rounded-xl text-sm text-zinc-400 transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default PlaylistEditPage

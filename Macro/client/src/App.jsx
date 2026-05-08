@@ -12,6 +12,8 @@ import Search from './pages/search/search.jsx'
 import Dashboard from './pages/dashboard/Dashboard.jsx'
 import GuideEditor from './pages/guide/GuideEditor.jsx'
 import GuidePage from './pages/guide/GuidePage.jsx'
+import PlaylistPage from './pages/playlist/PlaylistPage.jsx'
+import PlaylistEditPage from './pages/playlist/PlaylistEditPage.jsx'
 import { onAuthChange } from './auth'
 import { getMe } from './api'
 import './App.css'
@@ -70,6 +72,10 @@ function App() {
             user ? <GuideEditor user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
           } />
 
+          <Route path="/playlists/:id" element={<PlaylistPage user={user} />} />
+          <Route path="/playlists/:id/edit" element={
+            user ? <PlaylistEditPage user={user} sqlUser={sqlUser} /> : <Navigate to="/login" replace />
+          } />
 
 
           <Route path="/profile" element={

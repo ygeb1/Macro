@@ -71,11 +71,20 @@ export const createPlaylist = (title, description, visibility) =>
     body: JSON.stringify({ title, description, visibility }),
   });
 export const getPlaylist = (id) => request(`/playlists/${id}`);
-export const addGameToPlaylist = (playlistId, igdbId, position) =>
+export const addGameToPlaylist = (playlistId, igdbId, position, title, coverUrl) =>
   request(`/playlists/${playlistId}/games`, {
     method: "POST",
-    body: JSON.stringify({ igdbId, position }),
+    body: JSON.stringify({ igdbId, position, title, coverUrl }),
   });
+export const updatePlaylist = (id, title, description, visibility) =>
+  request(`/playlists/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ title, description, visibility }),
+  });
+export const deletePlaylist = (id) =>
+  request(`/playlists/${id}`, { method: "DELETE" });
+export const removeGameFromPlaylist = (playlistId, gameId) =>
+  request(`/playlists/${playlistId}/games/${gameId}`, { method: "DELETE" });
 
 // Replies
 export const postReply = (reviewId, body, parentReplyId = null) =>

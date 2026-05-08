@@ -390,7 +390,7 @@ function Game({ user, sqlUser }) {
   // Playlist handlers 
   async function handleAddToPlaylist(playlistId) {
     try {
-      await addGameToPlaylist(playlistId, id, playlists.length + 1)
+      await addGameToPlaylist(playlistId, id, playlists.length + 1, game.title, game.cover_url)
       setShowPlaylistModal(false)
       alert('Added to playlist!')
     } catch (err) {

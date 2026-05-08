@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import PlaylistCard from '../PlaylistCard'
 
 function FeedItem({ item }) {
   const {
@@ -19,6 +20,10 @@ function FeedItem({ item }) {
     guide_game_cover,
     created_at,
     is_friend,
+    playlist_id,
+    playlist_title,
+    playlist_cover_previews,
+    playlist_game_count,
   } = item
 
   const actorName = actor_display_name || actor_username
@@ -143,6 +148,41 @@ function FeedItem({ item }) {
           <span className="text-zinc-500 text-xs">
             Added to catalog
           </span>
+        </div>
+      )}
+
+      {/* Playlist create */}
+      {type === 'playlist_create' && playlist_title && (
+        <div className="ml-12 mt-2">
+          <Link
+            to={`/playlists/${playlist_id}`}
+            className="flex items-center gap-3 bg-zinc-800/50 rounded-lg p-3 hover:bg-zinc-800 transition-colors group"
+          >
+            {/* Mini cover grid */}
+            {playlist_cover_previews?.length > 0 && (
+              <div className="flex h-10 w-28 shrink-0 rounded overflow-hidden">
+                {playlist_cover_previews.slice(0, 4).map((url, i) => (
+                  <img
+                    key={i}
+                    src={url}
+                    alt=""
+                    className="flex-1 object-cover opacity-70"
+                    style={{ minWidth: 0 }}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="text-white text-sm font-medium group-hover:text-[#B68EDA] transition-colors truncate">
+                {playlist_title}
+              </p>
+              {playlist_game_count > 0 && (
+                <p className="text-zinc-500 text-xs">
+                  {playlist_game_count} game{playlist_game_count !== 1 ? 's' : ''}
+                </p>
+              )}
+            </div>
+          </Link>
         </div>
       )}
 

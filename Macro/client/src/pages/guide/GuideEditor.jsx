@@ -363,7 +363,7 @@ function ChapterEditor({ chapter, onChange, onDelete, onMoveUp, onMoveDown }) {
 }
 
 // Main editor 
-function GuideEditor( user, sqlUser) {
+function GuideEditor( {user, sqlUser}) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()

@@ -32,7 +32,8 @@ function App() {
           try {
             const me = await getMe()
             setSqlUser(me)
-          } catch {
+          } catch(err) {
+            console.log(err)
             setSqlUser(null)
           }
         } else {
@@ -76,10 +77,10 @@ function App() {
             user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
           }/>
           <Route path="/dashboard" element={
-            user ? <Dashboard user={user} /> : <Navigate to="/login" replace />
+            user ? <Dashboard user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
           } />
-          <Route path="/games/:id" element={<Game />} />
-          <Route path="/search" element={<Search />} />
+          <Route path="/games/:id" element={<Game user={user} sqlUser={sqlUser}/>} />
+          <Route path="/search" element={<Search user={user} sqlUser={sqlUser}/>} />
           <Route path="/dashboard" element={
             user ? (
               <div className="bg">

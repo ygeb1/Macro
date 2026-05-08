@@ -17,6 +17,7 @@ import {
   unfollowTag,
   getGameGuides
 } from '../../api'
+import Header from '../../components/header/header'
 
 // Constants 
 const CATALOG_STATUSES = [
@@ -217,7 +218,7 @@ function ReviewCard({ review, currentUserId, onLike }) {
 }
 
 // Main game page 
-function Game() {
+function Game({ user, sqlUser }) {
   const { id } = useParams()
 
   // Core data
@@ -415,7 +416,7 @@ function Game() {
   // JSX 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-
+      <Header user={user} sqlUser={sqlUser}/>
       {/* Hero */}
       <div className="relative">
         {game.screenshots?.[0] && (
@@ -563,7 +564,7 @@ function Game() {
                   to={`/guides/new?igdbId=${id}&gameTitle=${encodeURIComponent(game.title)}&gameCoverUrl=${encodeURIComponent(game.cover_url || '')}`}
                   className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
                 >
-                  ✍ Write Guide
+                  Write Guide
                 </Link>
                 {game.websites?.map(w => (
                   <a

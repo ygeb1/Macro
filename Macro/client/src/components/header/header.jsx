@@ -40,7 +40,7 @@ function Header({ radio, user, sqlUser}) {
                 
               </MenuList>
             </Menu>
-            <img className="w-15 rounded-full" src={user?.photoURL || defaultProfile} />
+            <img className="w-15 h-15 rounded-full object-cover" src={sqlUser?.avatar_url || user?.photoURL || defaultProfile} />
           </div>
         </div>
         

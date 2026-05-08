@@ -9,15 +9,18 @@ const router = express.Router();
 // POST /users/register
 router.post("/register", requireAuth, async (req, res) => {
   const { username, displayName } = req.body;
+  const defaultAvatarNum = Math.floor(Math.random() * 5) + 1;
+  const defaultAvatarUrl = `/assets/default${defaultAvatarNum}.png`;
   try {
     const pool = await getPool();
     await pool.request()
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .input("username", sql.NVarChar, username)
       .input("displayName", sql.NVarChar, displayName)
+      .input("avatarUrl", sql.NVarChar, defaultAvatarUrl)
       .query(`
-        INSERT INTO users (firebase_uid, username, display_name)
-        VALUES (@firebaseUid, @username, @displayName)
+        INSERT INTO users (firebase_uid, username, display_name, avatar_url)
+        VALUES (@firebaseUid, @username, @displayName, @avatarUrl)
       `);
     res.status(201).json({ message: "User created" });
   } catch (err) {

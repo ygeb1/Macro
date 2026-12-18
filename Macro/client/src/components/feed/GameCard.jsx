@@ -36,7 +36,7 @@ function GameCard({ game }) {
       </div>
 
       <div className="shrink-0 text-right">
-        {game.trending_score && (
+        {game.trending_score > 0 && (
           <div className="text-[#B68EDA] font-bold text-sm">
             {Math.round(game.trending_score)}
           </div>

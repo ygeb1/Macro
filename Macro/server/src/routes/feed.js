@@ -1,6 +1,5 @@
 import express from "express";
 import sql from "mssql";
-import axios from "axios";
 import { getPool, requireAuth, gamesContainer } from "../index.js";
 
 const router = express.Router();
@@ -308,9 +307,37 @@ router.get("/following", requireAuth, async (req, res) => {
   }
 });
 
+// Helper: top-rated games from the Cosmos catalog. Used when there is no
+// recent Macro activity to rank, so the trending tab never comes back empty
+// just because nobody has posted this week.
+async function getTopRatedGames(offset, limit) {
+  const { resources } = await gamesContainer.items
+    .query({
+      query: `
+        SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
+        c.genres, c.platforms, c.release_date
+        FROM c
+        WHERE c.total_rating_count > 10
+        ORDER BY c.total_rating DESC
+        OFFSET @offset LIMIT @limit
+      `,
+      parameters: [
+        { name: "@offset", value: offset },
+        { name: "@limit", value: limit },
+      ],
+    })
+    .fetchAll();
+
+  return resources.map(game => ({
+    ...game,
+    macro_score: 0,
+    trending_score: game.total_rating,
+  }));
+}
+
 // GET /feed/trending 
 router.get("/trending", requireAuth, async (req, res) => {
-  const page = parseInt(req.query.page) || 0;
+  const page = Math.max(parseInt(req.query.page) || 0, 0);
   const offset = page * PAGE_SIZE;
 
   try {
@@ -341,55 +368,31 @@ router.get("/trending", requireAuth, async (req, res) => {
         OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY
       `);
 
-    // fall back to IGDB top rated if no local activity yet
-    if (activityResult.recordset.length === 0) {
-      const response = await axios.post(
-        "https://api.igdb.com/v4/games",
-        `fields name, cover.url, total_rating, first_release_date, platforms.name, genres.name, summary;
-         sort total_rating desc;
-         where total_rating != null & total_rating_count > 10;
-         limit ${PAGE_SIZE};
-         offset ${offset};`,
-        {
-          headers: {
-            "Client-ID": process.env.IGDB_CLIENT_ID,
-            "Authorization": `Bearer ${process.env.IGDB_ACCESS_TOKEN}`,
-            "Content-Type": "text/plain",
-          },
-        }
-      );
+    // fetch game details from cosmos for top activity games
+    const igdbIds = activityResult.recordset.map(r => r.igdb_id);
+    let games = [];
+    if (igdbIds.length > 0) {
+      ({ resources: games } = await gamesContainer.items
+        .query({
+          query: `
+            SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
+            c.genres, c.platforms, c.themes, c.developers, c.franchise, c.release_date
+            FROM c WHERE c.igdb_id IN (${igdbIds.map((_, i) => `@id${i}`).join(',')})
+          `,
+          parameters: igdbIds.map((id, i) => ({ name: `@id${i}`, value: id })),
+        })
+        .fetchAll());
+    }
+
+    // nothing trending on Macro this week: fall back to top-rated games from
+    // the catalog instead of returning an empty (or failed) page
+    if (games.length === 0) {
       return res.json({
-        type: "igdb_fallback",
-        games: response.data.map(g => ({
-          id: String(g.id),
-          igdb_id: String(g.id),
-          title: g.name,
-          cover_url: g.cover?.url
-            ? `https:${g.cover.url.replace("t_thumb", "t_cover_big")}`
-            : null,
-          total_rating: g.total_rating,
-          release_date: g.first_release_date,
-          genres: g.genres?.map(x => ({ id: String(x.id), name: x.name })) || [],
-          platforms: g.platforms?.map(x => ({ id: String(x.id), name: x.name })) || [],
-          macro_score: 0,
-          trending_score: g.total_rating,
-        })),
+        type: "top_rated",
+        games: await getTopRatedGames(offset, PAGE_SIZE),
         activity: [],
       });
     }
-
-    // fetch game details from cosmos for top activity games
-    const igdbIds = activityResult.recordset.map(r => r.igdb_id);
-    const { resources: games } = await gamesContainer.items
-      .query({
-        query: `
-          SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
-          c.genres, c.platforms, c.themes, c.developers, c.franchise, c.release_date
-          FROM c WHERE c.igdb_id IN (${igdbIds.map((_, i) => `@id${i}`).join(',')})
-        `,
-        parameters: igdbIds.map((id, i) => ({ name: `@id${i}`, value: id })),
-      })
-      .fetchAll();
 
     // build score map
     const scoreMap = {};
@@ -462,6 +465,7 @@ router.get("/trending", requireAuth, async (req, res) => {
       activity: recentActivity,
     });
   } catch (err) {
+    console.error("Trending feed error:", err);
     res.status(500).json({ error: err.message });
   }
 });

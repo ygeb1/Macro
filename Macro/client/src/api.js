@@ -10,13 +10,25 @@ async function authHeaders() {
   };
 }
 
+// Wake the API and database as soon as the site loads, so they're ready by the
+// time the visitor signs in. 
+export function warmUp() {
+  fetch(`${BASE_URL}/warmup`).catch(() => {});
+}
+
 async function request(path, options = {}) {
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
     headers: await authHeaders(),
   });
-  if (!res.ok) throw new Error(`API error: ${res.status}`);
+  if (!res.ok) throw apiError(res.status);
   return res.json();
+}
+
+function apiError(status, message) {
+  const err = new Error(message || `API error: ${status}`);
+  err.status = status;
+  return err;
 }
 
 // Games
@@ -35,7 +47,10 @@ export async function registerUser(username, displayName, token) {
     },
     body: JSON.stringify({ username, displayName }),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw apiError(res.status, body.error);
+  }
   return res.json();
 }
 

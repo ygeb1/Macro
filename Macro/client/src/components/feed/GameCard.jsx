@@ -44,6 +44,9 @@ function GameCard({ game }) {
         {game.macro_score > 0 && (
           <div className="text-zinc-600 text-xs">{game.macro_score} activity</div>
         )}
+        {game.hypes > 0 && (
+          <div className="text-zinc-600 text-xs">{game.hypes.toLocaleString()} hyped</div>
+        )}
       </div>
     </Link>
   )

@@ -10,9 +10,24 @@ import {
 
 const googleProvider = new GoogleAuthProvider();
 
-export async function register(email, password) {
+// App creates the Macro profile from as soon as Firebase signs the new user in
+let pendingProfile = null;
+
+export async function register(email, password, profile) {
+  pendingProfile = profile;
+  try {
     const result = await createUserWithEmailAndPassword(auth, email, password);
     return result.user;
+  } catch (err) {
+    pendingProfile = null;
+    throw err;
+  }
+}
+
+export function takePendingProfile() {
+  const profile = pendingProfile;
+  pendingProfile = null;
+  return profile;
 }
 
 export async function login(email, password) {

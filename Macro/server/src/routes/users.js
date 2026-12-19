@@ -8,7 +8,11 @@ const router = express.Router();
 
 // POST /users/register
 router.post("/register", requireAuth, async (req, res) => {
-  const { username, displayName } = req.body;
+  const username = req.body.username?.trim();
+  const displayName = req.body.displayName?.trim();
+  if (!username || !displayName) {
+    return res.status(400).json({ error: "Username and display name are required" });
+  }
   const defaultAvatarNum = Math.floor(Math.random() * 5) + 1;
   const defaultAvatarUrl = `/assets/default${defaultAvatarNum}.png`;
   try {

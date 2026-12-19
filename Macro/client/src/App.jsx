@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { BrowserRouter, Routes, Route, Link, Navigate } from 'react-router-dom';
 import Header from './components/header/header.jsx'
 import Module from './components/module/module.jsx'
@@ -14,8 +14,9 @@ import GuideEditor from './pages/guide/GuideEditor.jsx'
 import GuidePage from './pages/guide/GuidePage.jsx'
 import PlaylistPage from './pages/playlist/PlaylistPage.jsx'
 import PlaylistEditPage from './pages/playlist/PlaylistEditPage.jsx'
-import { onAuthChange } from './auth'
-import { getMe } from './api'
+import CompleteProfile from './pages/login/CompleteProfile.jsx'
+import { onAuthChange, takePendingProfile } from './auth'
+import { getMe, registerUser } from './api'
 import './App.css'
 
 
@@ -25,29 +26,50 @@ function App() {
   const [sqlUser, setSqlUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('home')
-  
+  // Signed in to Firebase but no Macro profile yet
+  const [profileMissing, setProfileMissing] = useState(false)
+
+  const [signUpAttempt, setSignUpAttempt] = useState(null)
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const me = await getMe()
+      setSqlUser(me)
+      setProfileMissing(false)
+    } catch (err) {
+      console.log(err)
+      setSqlUser(null)
+      setProfileMissing(err.status === 404)
+    }
+  }, [])
 
   useEffect(() => {
       const unsubscribe = onAuthChange(async (firebaseUser) => {
         setUser(firebaseUser)
         if (firebaseUser) {
-          try {
-            const me = await getMe()
-            setSqlUser(me)
-          } catch (err){
-            console.log(err)
-            setSqlUser(null)
+          setLoading(true)
+          //create the Macro profile before loading it
+          const pending = takePendingProfile()
+          if (pending) {
+            try {
+              await registerUser(pending.username, pending.displayName, await firebaseUser.getIdToken())
+            } catch (err) {
+              setSignUpAttempt({ ...pending, error: err })
+            }
           }
+          await loadProfile()
         } else {
           setSqlUser(null)
+          setProfileMissing(false)
+          setSignUpAttempt(null)
         }
         setLoading(false)
       })
       return unsubscribe
-    }, [])
+    }, [loadProfile])
 
 
-    
+
     if (loading) {
         return (
           <div className="flex justify-center items-center min-h-screen text-white">
@@ -55,6 +77,10 @@ function App() {
           </div>
         )
       }
+
+    if (user && profileMissing) {
+      return <CompleteProfile attempt={signUpAttempt} onComplete={loadProfile} />
+    }
   return (
     
 

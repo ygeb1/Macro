@@ -23,26 +23,58 @@ export const gamesContainer = cosmosClient
   .database("gamedb")
   .container("games");
 
-//  SQL DB 
-let sqlPool;
-export async function getPool() {
-  if (!sqlPool) {
-    sqlPool = await sql.connect(process.env.SQL_CONNECTION_STRING);
-    /*
-    broken just use string ^
-    sqlPool = await sql.connect({ 
-    server: process.env.SQL_SERVER,
-    port: 1433,
-    database: process.env.SQL_DATABASE,
-    user: process.env.SQL_USER,
-    password: process.env.SQL_PASSWORD,
-    options: {
-    encrypt: true,
-    trustServerCertificate: false,
-    
-      },
-    });*/
+//  SQL DB
+// Serverless Azure SQL auto-pauses when idle and takes up to about a minute to
+// resume. Until then connections fail with a transient error, so getPool
+// retries for a while instead of failing the request.
+const SQL_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000];
+const SQL_IDLE_CHECK_MS = 15 * 60 * 1000; // re-check the database after this long unused
+const SQL_TRANSIENT_CODES = ["ETIMEOUT", "ESOCKET", "ECONNRESET", "ECONNCLOSED"];
+
+let sqlPool = null;
+let sqlLastUsed = 0;
+let sqlWaking = null;
+
+// tedious marks "database is resuming" style errors (40613 etc.) as transient
+function isTransientSqlError(err) {
+  const original = err?.originalError;
+  const inner = original?.errors?.[0] ?? original;
+  return Boolean(err?.isTransient || inner?.isTransient) ||
+    SQL_TRANSIENT_CODES.includes(err?.code);
+}
+
+async function wakeSql() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (!sqlPool) {
+        const pool = new sql.ConnectionPool(process.env.SQL_CONNECTION_STRING);
+        pool.on("error", err => console.error("SQL pool error:", err.message));
+        try {
+          await pool.connect();
+        } catch (err) {
+          pool.close().catch(() => {});
+          throw err;
+        }
+        sqlPool = pool;
+      }
+      await sqlPool.request().query("SELECT 1");
+      return;
+    } catch (err) {
+      if (attempt >= SQL_RETRY_DELAYS_MS.length || !isTransientSqlError(err)) throw err;
+      console.warn(`SQL not ready, retrying (${err.message})`);
+      await new Promise(resolve => setTimeout(resolve, SQL_RETRY_DELAYS_MS[attempt]));
+    }
   }
+}
+
+export async function getPool() {
+  // first use, or unused long enough that the database may have paused:
+  // make sure it's awake. Concurrent callers share one wake-up.
+  if (!sqlPool || Date.now() - sqlLastUsed > SQL_IDLE_CHECK_MS) {
+    sqlWaking ??= wakeSql().finally(() => { sqlWaking = null; });
+    await sqlWaking;
+  }
+  sqlLastUsed = Date.now();
   return sqlPool;
 }
 
@@ -82,7 +114,22 @@ app.use(cors({
   credentials: true,
 }));
 
-// Routes 
+
+app.get("/health", (req, res) => res.json({ ok: true }));
+
+// Warm-up: the client calls this when the site loads, so SQL starts resuming
+// while the visitor is still on the first page
+app.get("/warmup", async (req, res) => {
+  try {
+    await getPool();
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("Warm-up failed:", err.message);
+    res.status(503).json({ ok: false });
+  }
+});
+
+// Routes
 import gamesRouter from "./routes/games.js";
 import usersRouter from "./routes/users.js";
 import reviewsRouter from "./routes/reviews.js";

@@ -1,7 +1,7 @@
 import express from "express";
-import axios from "axios";
 import sql from "mssql";
 import { gamesContainer, getPool } from "../index.js";
+import { igdbQuery } from "../igdb.js";
 
 const router = express.Router();
 
@@ -33,21 +33,14 @@ router.get("/", async (req, res) => {
 router.get("/anticipated", async (req, res) => {
   const now = Math.floor(Date.now() / 1000);
   try {
-    const response = await axios.post(
-      "https://api.igdb.com/v4/games",
+    const data = await igdbQuery(
+      "games",
       `fields name, cover.url, hypes, first_release_date, platforms.name, genres.name, summary;
        where hypes != null & first_release_date > ${now};
        sort hypes desc;
-       limit 10;`,
-      {
-        headers: {
-          "Client-ID": process.env.IGDB_CLIENT_ID,
-          "Authorization": `Bearer ${process.env.IGDB_ACCESS_TOKEN}`,
-          "Content-Type": "text/plain",
-        },
-      }
+       limit 10;`
     );
-    const mapped = response.data.map(game => ({
+    const mapped = data.map(game => ({
       id: String(game.id),
       title: game.name,
       cover_url: game.cover?.url

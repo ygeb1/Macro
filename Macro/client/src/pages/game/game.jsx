@@ -769,7 +769,8 @@ function Game({ user, sqlUser }) {
                 alt="Screenshot"
                 className="w-full rounded-xl mb-2"
               />
-              <div className="flex gap-2 overflow-x-auto pb-1">
+              {/* p-0.5 leaves room for the 2px selection ring*/}
+              <div className="flex gap-2 overflow-x-auto -mx-0.5 p-0.5 pb-2 [scrollbar-width:thin] [scrollbar-color:#3f3f46_transparent]">
                 {game.screenshots.map((s, i) => (
                   <img
                     key={i}

@@ -1,10 +1,11 @@
 import express from "express";
 import sql from "mssql";
-import axios from "axios";
 import { getPool, requireAuth, gamesContainer } from "../index.js";
+import { igdbQuery } from "../igdb.js";
 
 const router = express.Router();
 const PAGE_SIZE = 10;
+const TRENDING_LIMIT = 50; // max games ranked by /feed/trending
 
 // Helper: get user id from firebase uid 
 async function getUserId(pool, firebaseUid) {
@@ -308,9 +309,71 @@ router.get("/following", requireAuth, async (req, res) => {
   }
 });
 
-// GET /feed/trending 
+// Helper: top rated games from the cosmos catalog, used by /feed/trending when
+// there is no recent activity. Capped at TRENDING_LIMIT like the activity list.
+async function getTopRatedGames(offset) {
+  if (offset >= TRENDING_LIMIT) return [];
+  const { resources } = await gamesContainer.items
+    .query({
+      query: `
+        SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
+        c.genres, c.platforms, c.release_date
+        FROM c
+        WHERE c.total_rating_count > 100
+        ORDER BY c.total_rating DESC
+        OFFSET @offset LIMIT @limit
+      `,
+      parameters: [
+        { name: "@offset", value: offset },
+        { name: "@limit", value: PAGE_SIZE },
+      ],
+    })
+    .fetchAll();
+  return resources.map(g => ({ ...g, macro_score: 0, trending_score: g.total_rating }));
+}
+
+const HYPED_UPCOMING_LIMIT = 10; // most hyped upcoming games added to trending
+const HYPE_WEIGHT = 0.2;         // weight of hype score (0-100) in trending score
+const HYPE_FULL_SCORE = 1000;    // hypes needed for the full hype score
+const HYPE_CACHE_MS = 10 * 60 * 1000;
+let hypeCache = { key: null, expiresAt: 0, value: null };
+
+// Helper: hype score 0-100 on a log scale (10 hypes = 33, 100 = 67, 1000+ = 100)
+function hypeScore(hypes) {
+  if (!hypes) return 0;
+  return Math.min(Math.log10(hypes + 1) / Math.log10(HYPE_FULL_SCORE + 1), 1) * 100;
+}
+
+// Helper: IGDB hype counts for the given games plus the most hyped upcoming
+// games. Hype only adjusts trending, so an IGDB failure returns no hype data
+// instead of failing the feed. Cached so paging doesn't re-query IGDB.
+async function getHypes(igdbIds) {
+  const ids = igdbIds.filter(id => /^\d+$/.test(id));
+  const key = [...ids].sort().join(",");
+  if (hypeCache.key === key && Date.now() < hypeCache.expiresAt) return hypeCache.value;
+
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const [known, upcoming] = await Promise.all([
+      ids.length > 0
+        ? igdbQuery("games", `fields hypes; where id = (${ids.join(",")}) & hypes != null; limit ${ids.length};`)
+        : [],
+      igdbQuery("games", `fields hypes; where hypes != null & first_release_date > ${now}; sort hypes desc; limit ${HYPED_UPCOMING_LIMIT};`),
+    ]);
+    const hypeMap = {};
+    [...known, ...upcoming].forEach(g => { hypeMap[String(g.id)] = g.hypes; });
+    const value = { hypeMap, upcomingIds: upcoming.map(g => String(g.id)) };
+    hypeCache = { key, expiresAt: Date.now() + HYPE_CACHE_MS, value };
+    return value;
+  } catch (err) {
+    console.error("Trending: IGDB hype lookup failed:", err.message);
+    return { hypeMap: {}, upcomingIds: [] };
+  }
+}
+
+// GET /feed/trending
 router.get("/trending", requireAuth, async (req, res) => {
-  const page = parseInt(req.query.page) || 0;
+  const page = Math.max(parseInt(req.query.page) || 0, 0);
   const offset = page * PAGE_SIZE;
 
   try {
@@ -338,58 +401,39 @@ router.get("/trending", requireAuth, async (req, res) => {
         AND igdb_id IS NOT NULL
         GROUP BY igdb_id
         ORDER BY macro_score DESC
-        OFFSET 0 ROWS FETCH NEXT 50 ROWS ONLY
+        OFFSET 0 ROWS FETCH NEXT ${TRENDING_LIMIT} ROWS ONLY
       `);
 
-    // fall back to IGDB top rated if no local activity yet
-    if (activityResult.recordset.length === 0) {
-      const response = await axios.post(
-        "https://api.igdb.com/v4/games",
-        `fields name, cover.url, total_rating, first_release_date, platforms.name, genres.name, summary;
-         sort total_rating desc;
-         where total_rating != null & total_rating_count > 10;
-         limit ${PAGE_SIZE};
-         offset ${offset};`,
-        {
-          headers: {
-            "Client-ID": process.env.IGDB_CLIENT_ID,
-            "Authorization": `Bearer ${process.env.IGDB_ACCESS_TOKEN}`,
-            "Content-Type": "text/plain",
-          },
-        }
-      );
+    // candidates: games with recent macro activity plus the most hyped
+    // upcoming games on IGDB
+    const activityIds = activityResult.recordset.map(r => r.igdb_id);
+    const { hypeMap, upcomingIds } = await getHypes(activityIds);
+    const igdbIds = [...new Set([...activityIds, ...upcomingIds])];
+
+    // fetch game details from cosmos for the candidates
+    let games = [];
+    if (igdbIds.length > 0) {
+      ({ resources: games } = await gamesContainer.items
+        .query({
+          query: `
+            SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
+            c.genres, c.platforms, c.themes, c.developers, c.franchise, c.release_date
+            FROM c WHERE c.igdb_id IN (${igdbIds.map((_, i) => `@id${i}`).join(',')})
+          `,
+          parameters: igdbIds.map((id, i) => ({ name: `@id${i}`, value: id })),
+        })
+        .fetchAll());
+    }
+
+    // nothing trending on Macro this week and no hype data from IGDB (or none
+    // of those games are in the catalog): fall back to top rated games
+    if (games.length === 0) {
       return res.json({
-        type: "igdb_fallback",
-        games: response.data.map(g => ({
-          id: String(g.id),
-          igdb_id: String(g.id),
-          title: g.name,
-          cover_url: g.cover?.url
-            ? `https:${g.cover.url.replace("t_thumb", "t_cover_big")}`
-            : null,
-          total_rating: g.total_rating,
-          release_date: g.first_release_date,
-          genres: g.genres?.map(x => ({ id: String(x.id), name: x.name })) || [],
-          platforms: g.platforms?.map(x => ({ id: String(x.id), name: x.name })) || [],
-          macro_score: 0,
-          trending_score: g.total_rating,
-        })),
+        type: "top_rated",
+        games: await getTopRatedGames(offset),
         activity: [],
       });
     }
-
-    // fetch game details from cosmos for top activity games
-    const igdbIds = activityResult.recordset.map(r => r.igdb_id);
-    const { resources: games } = await gamesContainer.items
-      .query({
-        query: `
-          SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
-          c.genres, c.platforms, c.themes, c.developers, c.franchise, c.release_date
-          FROM c WHERE c.igdb_id IN (${igdbIds.map((_, i) => `@id${i}`).join(',')})
-        `,
-        parameters: igdbIds.map((id, i) => ({ name: `@id${i}`, value: id })),
-      })
-      .fetchAll();
 
     // build score map
     const scoreMap = {};
@@ -397,10 +441,11 @@ router.get("/trending", requireAuth, async (req, res) => {
       scoreMap[r.igdb_id] = r.macro_score;
     });
 
-    // calculate trending score with follow boost
+    // calculate trending score with hype and follow boost
     const trending = games.map(game => {
       const macroScore = scoreMap[game.igdb_id] || 0;
       const igdbScore = game.total_rating || 50;
+      const hypes = hypeMap[game.igdb_id] || 0;
 
       const isFollowed = followed.some(f =>
         (f.tag_type === 'genre' && game.genres?.some(g => g.id === f.tag_id)) ||
@@ -411,9 +456,10 @@ router.get("/trending", requireAuth, async (req, res) => {
       );
 
       const followBoost = isFollowed ? 1.3 : 1.0;
-      const trendingScore = ((igdbScore * 0.4) + (macroScore * 0.6)) * followBoost;
+      const trendingScore =
+        ((igdbScore * 0.4) + (macroScore * 0.6) + (hypeScore(hypes) * HYPE_WEIGHT)) * followBoost;
 
-      return { ...game, macro_score: macroScore, trending_score: trendingScore };
+      return { ...game, macro_score: macroScore, hypes, trending_score: trendingScore };
     })
     .sort((a, b) => b.trending_score - a.trending_score)
     .slice(offset, offset + PAGE_SIZE);
@@ -462,6 +508,7 @@ router.get("/trending", requireAuth, async (req, res) => {
       activity: recentActivity,
     });
   } catch (err) {
+    console.error("Trending feed error:", err);
     res.status(500).json({ error: err.message });
   }
 });

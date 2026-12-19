@@ -1,7 +1,6 @@
 import '../../index.css'
 import { useState } from 'react'
 import { login, register } from '../../auth'
-import { registerUser } from '../../api'
 
 function Login() {
   const [isLogin, setIsLogin] = useState(false)
@@ -30,16 +29,12 @@ function Login() {
           setLoading(false)
           return
         }
-        // 1. Create Firebase user
-        console.log("creating firebase user")
-        const user = await register(email, password)
-        console.log("firebase user created:", user.uid)
-        // 2. Get token
-        const token = await user.getIdToken()
-        console.log("got token starting with:", token.substring(0,20))
-        // 3. Create SQL user row
-        const result = await registerUser(username, displayName, token)
-        console.log('sql user created:', result)
+        // Create the Firebase user. App.jsx then creates the Macro profile
+        // from these details as soon as Firebase signs the new user in.
+        await register(email, password, {
+          username: username.trim(),
+          displayName: displayName.trim(),
+        })
       }
     } catch (err) {
       // Firebase error codes are readable

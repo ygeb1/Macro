@@ -8,6 +8,7 @@ import FeedItem from '../../components/feed/FeedItem'
 import GameCard from '../../components/feed/GameCard'
 import Header from '../../components/header/header'
 import Radio from '../../components/radio/radio'
+import Loader from '../../components/loader/Loader'
 
 function EmptyState({ tab }) {
   const messages = {
@@ -177,11 +178,7 @@ function Dashboard({ user, sqlUser}) {
         )}
 
         {/* Loading indicator */}
-        {loading && (
-          <div className="text-center py-8 text-zinc-600 text-sm">
-            Loading...
-          </div>
-        )}
+        {loading && <Loader />}
 
         {/* Infinite scroll trigger */}
         <div ref={bottomRef} className="h-4" />

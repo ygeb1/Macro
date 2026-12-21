@@ -30,7 +30,7 @@ const VISIBILITY_STYLES = {
   private: 'bg-yellow-900/20 text-yellow-500 border-yellow-900/40',
 }
 
-function MyProfile() {
+function MyProfile({ onProfileUpdate }) {
   const nav = useNavigate();
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
@@ -124,6 +124,7 @@ function MyProfile() {
       })
       const updated = await getMe()
       setProfile(updated)
+      if (onProfileUpdate) onProfileUpdate(updated)
       setEditing(false)
     } catch (err) {
       setSaveError(err.message)

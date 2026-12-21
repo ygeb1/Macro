@@ -15,6 +15,7 @@ import GuidePage from './pages/guide/GuidePage.jsx'
 import PlaylistPage from './pages/playlist/PlaylistPage.jsx'
 import PlaylistEditPage from './pages/playlist/PlaylistEditPage.jsx'
 import CompleteProfile from './pages/login/CompleteProfile.jsx'
+import Loader from './components/loader/Loader.jsx'
 import { onAuthChange, takePendingProfile } from './auth'
 import { getMe, registerUser } from './api'
 import './App.css'
@@ -71,11 +72,7 @@ function App() {
 
 
     if (loading) {
-        return (
-          <div className="flex justify-center items-center min-h-screen text-white">
-            Loading...
-          </div>
-        )
+        return <Loader fullScreen />
       }
 
     if (user && profileMissing) {

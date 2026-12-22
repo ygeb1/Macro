@@ -60,6 +60,7 @@ export const getUser = (id) => request(`/users/${id}`);
 export const updateMe = (data) =>
   request("/users/me", { method: "PATCH", body: JSON.stringify(data) });
 export const getUserCatalog = (id) => request(`/users/${id}/catalog`);
+export const getUserGenres = (id) => request(`/users/${id}/genres`);
 export const getUserReviews = (id) => request(`/users/${id}/reviews`);
 export const addToCatalog = (igdbId, status, playHours, title, coverUrl) =>
   request("/users/me/catalog", {

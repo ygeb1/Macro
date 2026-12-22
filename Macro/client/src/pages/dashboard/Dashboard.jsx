@@ -5,14 +5,20 @@ import {
   getTrendingFeed,
 } from '../../api'
 import FeedItem from '../../components/feed/FeedItem'
-import GameCard from '../../components/feed/GameCard'
+import GameCarousel from '../../components/carousel/GameCarousel'
 import Header from '../../components/header/header'
 import Radio from '../../components/radio/radio'
 import Loader from '../../components/loader/Loader'
 
+const CAROUSEL_TITLES = {
+  trending: 'Trending Games',
+  mixed: 'Trending & Top New Releases',
+  top_rated: 'Top New Releases',
+}
+
 function EmptyState({ tab }) {
   const messages = {
-    trending: "No trending activity yet, start reviewing games!",
+    home: "No trending activity yet, start reviewing games!",
     following: "Follow some genres or platforms to see activity here.",
     friends: "Follow other users and they follow you back to see friend activity.",
   }
@@ -23,23 +29,42 @@ function EmptyState({ tab }) {
   )
 }
 
+function CarouselSection({ title, games = [], activity = [] }) {
+  if (games.length === 0) return null
+  return (
+    <div>
+      <GameCarousel title={title} games={games} />
+      <div className="mt-4 sm:px-12">
+        <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          Recent Activity
+        </h3>
+        {activity.length > 0 ? (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {activity.map(item => (
+              <FeedItem key={item.id} item={item} />
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-zinc-600">No activity on these games yet.</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function Dashboard({ user, sqlUser}) {
-  const [activeTab, setActiveTab] = useState('trending')
+  const [activeTab, setActiveTab] = useState('home')
   const [items, setItems] = useState([])
-  const [trendingGames, setTrendingGames] = useState([])
+  const [home, setHome] = useState(null) 
   const [page, setPage] = useState(0)
   const [loading, setLoading] = useState(true)
   const [hasMore, setHasMore] = useState(true)
   const [error, setError] = useState(false)
   const bottomRef = useRef(null)
-  // Set synchronously so the scroll observer can't start a second request
-  // before React re-renders with loading = true
   const loadingRef = useRef(false)
-  // Bumped on tab change so responses for a tab the user left are ignored
   const requestIdRef = useRef(0)
 
-  // Callers set loading/error first; this only updates state once the
-  // request settles
+
   const fetchFeed = useCallback((tab, pageNum) => {
     if (loadingRef.current) return
     loadingRef.current = true
@@ -54,13 +79,9 @@ function Dashboard({ user, sqlUser}) {
     request
       .then(data => {
         if (!isCurrent()) return
-        if (tab === 'trending') {
-          setTrendingGames(prev =>
-            pageNum === 0 ? (data.games || []) : [...prev, ...(data.games || [])]
-          )
-          const activity = data.activity || []
-          setItems(prev => pageNum === 0 ? activity : [...prev, ...activity])
-          setHasMore((data.games?.length || 0) === 10)
+        if (tab === 'home') {
+          setHome(data)
+          setHasMore(false)
         } else {
           const newItems = Array.isArray(data) ? data : []
           setItems(prev => pageNum === 0 ? newItems : [...prev, ...newItems])
@@ -71,8 +92,6 @@ function Dashboard({ user, sqlUser}) {
       .catch(err => {
         if (!isCurrent()) return
         console.error(err)
-        // Stop paging on failure, otherwise the scroll trigger stays in view
-        // and keeps requesting the next page forever
         setError(true)
         setHasMore(false)
       })
@@ -95,7 +114,7 @@ function Dashboard({ user, sqlUser}) {
     requestIdRef.current += 1
     loadingRef.current = false
     setItems([])
-    setTrendingGames([])
+    setHome(null)
     setPage(0)
     setHasMore(true)
     setError(false)
@@ -103,7 +122,6 @@ function Dashboard({ user, sqlUser}) {
     setActiveTab(tab)
   }
 
-  // Fetch the first page when tab changes
   useEffect(() => {
     fetchFeed(activeTab, 0)
   }, [activeTab, fetchFeed])
@@ -120,7 +138,7 @@ function Dashboard({ user, sqlUser}) {
     return () => observer.disconnect()
   }, [hasMore, loading, page, activeTab, loadPage])
 
-  const isEmpty = items.length === 0 && trendingGames.length === 0
+  const isEmpty = items.length === 0 && !home?.games?.length && !home?.upcoming?.length
 
   function handleRetry() {
     setHasMore(true)
@@ -131,26 +149,22 @@ function Dashboard({ user, sqlUser}) {
     <div className="min-h-screen bg-[#0e0a15]">
       <Header radio={<Radio activeTab={activeTab} onTabChange={handleTabChange} />} user={user} sqlUser={sqlUser}/>
 
-      <div className="max-w-2xl mx-auto px-4 py-6">
+      {home && (
+        <div className="max-w-6xl mx-auto px-4 pt-6 space-y-10 empty:hidden">
+          <CarouselSection
+            title={CAROUSEL_TITLES[home.type]}
+            games={home.games}
+            activity={home.activity}
+          />
+          <CarouselSection
+            title="Most Anticipated Games"
+            games={home.upcoming}
+            activity={home.upcomingActivity}
+          />
+        </div>
+      )}
 
-        {/* Trending games section */}
-        {activeTab === 'trending' && trendingGames.length > 0 && (
-          <div className="mb-6">
-            <h2 className="text-zinc-400 text-xs font-semibold uppercase tracking-wider mb-3">
-              Trending Games
-            </h2>
-            <div className="space-y-2">
-              {trendingGames.map(game => (
-                <GameCard key={game.igdb_id} game={game} />
-              ))}
-            </div>
-            {items.length > 0 && (
-              <h2 className="text-zinc-400 text-xs font-semibold uppercase tracking-wider mt-6 mb-3">
-                Recent Activity
-              </h2>
-            )}
-          </div>
-        )}
+      <div className="max-w-2xl mx-auto px-4 py-6">
 
         {/* Feed items */}
         <div className="space-y-3">
@@ -184,7 +198,7 @@ function Dashboard({ user, sqlUser}) {
         <div ref={bottomRef} className="h-4" />
 
         {/* End of feed */}
-        {!hasMore && !error && !isEmpty && (
+        {!hasMore && !error && items.length > 0 && (
           <p className="text-center text-zinc-700 text-sm py-8">
             You're all caught up
           </p>

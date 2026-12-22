@@ -15,6 +15,7 @@ import {
 } from '../../api'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
+import GenreGraph from '../../components/genregraph/GenreGraph'
 
 
 const STATUS_LABELS = {
@@ -182,11 +183,12 @@ function MyProfile({ onProfileUpdate }) {
     <div className="min-h-screen bg-[#0e0a15] text-white">
 
       {/* Profile header */}
-      <div className="bg-[#160f20] border-b border-purple-900/30">
-        <div className="max-w-5xl mx-auto px-6 py-8 flex items-start gap-6">
-          <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
-              <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
-          </div>
+      <div className="profile-grid bg-[#160f20] border-b border-purple-900/30">
+        <div className="-ml-2 pt-6 lg:pt-8 lg:row-span-2 drop-shadow-[0_0_2px_#B68EDA]">
+          <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
+        </div>
+
+        <div className="py-8 flex flex-wrap sm:flex-nowrap items-start gap-6">
           {/* Avatar */}
           <div className="shrink-0">
             {profile.avatar_url ? (
@@ -327,20 +329,25 @@ function MyProfile({ onProfileUpdate }) {
                     <span className="text-zinc-500 ml-1">following</span>
                   </div>
                 </div>
-
-                <button
-                  onClick={() => setEditing(true)}
-                  className="mt-4 px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
-                >
-                  Edit Profile
-                </button>
               </>
             )}
           </div>
+
+          {/* Edit button */}
+          {!editing && (
+            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
+              <button
+                onClick={() => setEditing(true)}
+                className="px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
+              >
+                Edit Profile
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Tabs */}
-        <div className="max-w-5xl mx-auto px-6 flex gap-1 overflow-x-auto">
+        <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
           {['catalog', 'reviews', 'guides', 'playlists', 'friends', 'following'].map(tab => (
             <button
               key={tab}
@@ -362,8 +369,15 @@ function MyProfile({ onProfileUpdate }) {
         </div>
       </div>
 
-      {/* Tab content */}
-      <div className="max-w-5xl mx-auto px-6 py-8">
+      {/* Tab content and genre graph */}
+      <div className="profile-grid py-8">
+        <div>
+          {activeTab === 'catalog' && (
+            <div className="max-w-sm mx-auto mb-8 lg:ml-0">
+              <GenreGraph key={profile.id} userId={profile.id} gameCount={catalog.length} />
+            </div>
+          )}
+        </div>
 
         {/* Catalog tab */}
         {activeTab === 'catalog' && (
@@ -376,7 +390,7 @@ function MyProfile({ onProfileUpdate }) {
                   <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-4">
                     {label} ({entries.length})
                   </h3>
-                  <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-3">
+                  <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-6 xl:grid-cols-8 gap-3">
                     {entries.map(entry => (
                       <div key={entry.id} className="relative group">
                         <Link to={`/games/${entry.igdb_id}`}>

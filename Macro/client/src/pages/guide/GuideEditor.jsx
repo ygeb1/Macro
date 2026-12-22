@@ -406,7 +406,7 @@ function GuideEditor( {user, sqlUser}) {
         setVisibility(guide.visibility)
         setChapters(guide.chapters || [])
         setLoading(false)
-      })
+      }).catch(() => navigate(`/guides/${id}`, { replace: true }))
     }
   }, [id])
 

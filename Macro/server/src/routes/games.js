@@ -1,6 +1,6 @@
 import express from "express";
 import sql from "mssql";
-import { gamesContainer, getPool } from "../index.js";
+import { gamesContainer, getPool, optionalAuth } from "../index.js";
 import { igdbQuery } from "../igdb.js";
 
 const router = express.Router();
@@ -72,13 +72,19 @@ router.get("/:id", async (req, res) => {
 });
 
 // GET /games/:id/reviews
-router.get("/:id/reviews", async (req, res) => {
+router.get("/:id/reviews", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("igdbId", sql.NVarChar, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
-        SELECT r.*, u.username, u.display_name, u.avatar_url
+        SELECT r.*, u.username, u.display_name, u.avatar_url,
+          CAST(CASE WHEN EXISTS (
+            SELECT 1 FROM likes l
+            JOIN users me ON l.user_id = me.id
+            WHERE l.review_id = r.id AND me.firebase_uid = @firebaseUid
+          ) THEN 1 ELSE 0 END AS BIT) as liked_by_me
         FROM reviews r
         JOIN users u ON r.user_id = u.id
         WHERE r.igdb_id = @igdbId

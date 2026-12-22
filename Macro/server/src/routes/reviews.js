@@ -1,9 +1,20 @@
 import express from "express";
 import sql from "mssql";
 import { getPool, requireAuth } from "../index.js";
-import { logActivity } from "./feed.js";
+import { logActivity, getGameActivityFields } from "./feed.js";
 
 const router = express.Router();
+
+// Helper: recount a review's likes
+async function updateLikeCount(pool, reviewId) {
+  await pool.request()
+    .input("reviewId", sql.UniqueIdentifier, reviewId)
+    .query(`
+      UPDATE reviews
+      SET like_count = (SELECT COUNT(*) FROM likes WHERE review_id = @reviewId)
+      WHERE id = @reviewId
+    `);
+}
 
 // POST /reviews  (body contains igdbId)
 router.post("/", requireAuth, async (req, res) => {
@@ -14,21 +25,6 @@ router.post("/", requireAuth, async (req, res) => {
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
-
-    // fetch game tags from cosmos for activity log
-    let gameGenres = null, gamePlatforms = null, gameThemes = null;
-    try {
-      const { resource: gameDoc } = await gamesContainer
-        .item(igdbId, igdbId)
-        .read();
-      if (gameDoc) {
-        gameGenres = gameDoc.genres?.map(g => g.id).join(',') || null;
-        gamePlatforms = gameDoc.platforms?.map(p => p.id).join(',') || null;
-        gameThemes = gameDoc.themes?.map(t => t.id).join(',') || null;
-      }
-    } catch {
-      
-    }
 
     const insertResult = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
@@ -50,9 +46,7 @@ router.post("/", requireAuth, async (req, res) => {
       type: 'review',
       igdbId,
       reviewId,
-      gameGenres,
-      gamePlatforms,
-      gameThemes,
+      ...await getGameActivityFields(igdbId),
     });
 
     res.status(201).json({ message: "Review created" });
@@ -131,9 +125,12 @@ router.post("/:id/like", requireAuth, async (req, res) => {
         .input("userId", sql.UniqueIdentifier, userId)
         .input("reviewId", sql.UniqueIdentifier, req.params.id)
         .query("DELETE FROM likes WHERE user_id = @userId AND review_id = @reviewId");
+      await updateLikeCount(pool, req.params.id);
+      // remove the like from the feeds
       await pool.request()
+        .input("userId", sql.UniqueIdentifier, userId)
         .input("reviewId", sql.UniqueIdentifier, req.params.id)
-        .query("UPDATE reviews SET like_count = like_count - 1 WHERE id = @reviewId");
+        .query("DELETE FROM activity_log WHERE type = 'like' AND user_id = @userId AND review_id = @reviewId");
       return res.json({ message: "Unliked", liked: false });
     }
 
@@ -147,15 +144,15 @@ router.post("/:id/like", requireAuth, async (req, res) => {
         VALUES (@userId, @reviewId)
       `);
 
-    await pool.request()
-      .input("reviewId", sql.UniqueIdentifier, req.params.id)
-      .query("UPDATE reviews SET like_count = like_count + 1 WHERE id = @reviewId");
+    await updateLikeCount(pool, req.params.id);
 
+    const igdbId = review.recordset[0].igdb_id;
     await logActivity(pool, {
       userId,
       type: 'like',
-      igdbId: review.recordset[0]?.igdb_id,
+      igdbId,
       reviewId: req.params.id,
+      ...await getGameActivityFields(igdbId),
     });
 
     res.status(201).json({ message: "Liked", liked: true });
@@ -199,15 +196,33 @@ router.post("/:id/replies", requireAuth, async (req, res) => {
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
-    await pool.request()
+
+    const review = await pool.request()
+      .input("reviewId", sql.UniqueIdentifier, req.params.id)
+      .query("SELECT igdb_id FROM reviews WHERE id = @reviewId");
+    if (!review.recordset.length) return res.status(404).json({ error: "Review not found" });
+    const igdbId = review.recordset[0].igdb_id;
+
+    const insertResult = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("reviewId", sql.UniqueIdentifier, req.params.id)
       .input("parentReplyId", sql.UniqueIdentifier, parentReplyId || null)
       .input("body", sql.NVarChar, body)
       .query(`
         INSERT INTO replies (user_id, review_id, parent_reply_id, body)
+        OUTPUT INSERTED.id
         VALUES (@userId, @reviewId, @parentReplyId, @body)
       `);
+
+    await logActivity(pool, {
+      userId,
+      type: 'reply',
+      igdbId,
+      reviewId: req.params.id,
+      replyId: insertResult.recordset[0].id,
+      ...await getGameActivityFields(igdbId),
+    });
+
     res.status(201).json({ message: "Reply created" });
   } catch (err) {
     res.status(500).json({ error: err.message });

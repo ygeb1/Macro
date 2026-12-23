@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@source "../node_modules/@material-tailwind/react/dist";
 
 @theme {
   --font-sans: "Nunito", ui-sans-serif, system-ui, sans-serif;

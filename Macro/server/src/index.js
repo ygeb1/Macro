@@ -1,13 +1,14 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import admin from "firebase-admin";
+import { initializeApp, cert } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import sql from "mssql";
 import { CosmosClient } from "@azure/cosmos";
 
 //  Firebase Admin 
-admin.initializeApp({
-  credential: admin.credential.cert({
+initializeApp({
+  credential: cert({
     projectId: process.env.FIREBASE_PROJECT_ID,
     clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
     privateKey: process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
@@ -37,7 +38,8 @@ function isTransientSqlError(err) {
   const original = err?.originalError;
   const inner = original?.errors?.[0] ?? original;
   return Boolean(err?.isTransient || inner?.isTransient) ||
-    SQL_TRANSIENT_CODES.includes(err?.code);
+    SQL_TRANSIENT_CODES.includes(err?.code) ||
+    /not currently available/i.test(err?.message); // Azure SQL is still resuming
 }
 
 async function wakeSql() {
@@ -82,7 +84,7 @@ export async function requireAuth(req, res, next) {
   }
   const token = authHeader.split("Bearer ")[1];
   try {
-    const decoded = await admin.auth().verifyIdToken(token);
+    const decoded = await getAuth().verifyIdToken(token);
     req.user = decoded;
     next();
   } catch {
@@ -95,7 +97,7 @@ export async function optionalAuth(req, res, next) {
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith("Bearer ")) {
     try {
-      req.user = await admin.auth().verifyIdToken(authHeader.split("Bearer ")[1]);
+      req.user = await getAuth().verifyIdToken(authHeader.split("Bearer ")[1]);
     } catch {
       // treat as signed out
     }

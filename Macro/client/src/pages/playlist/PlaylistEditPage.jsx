@@ -99,8 +99,9 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
 
       {/* Header */}
       <div className="bg-[#160f20] border-b border-purple-900/30">
-        <div className="max-w-2xl mx-auto px-6 py-6 flex items-center justify-between">
-            <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
+        <div className="max-w-2xl mx-auto px-6 py-6 flex flex-wrap items-center justify-between">
+            {/* The logo moves above the title when there is no room beside it */}
+            <div className="w-full -ml-6 -mt-2 mb-3 min-[1140px]:absolute min-[1140px]:left-4 min-[1140px]:w-auto min-[1140px]:m-0 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
                     <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
                 </div>
           <div className="flex items-center gap-3">

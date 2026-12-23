@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { heroImg, } from '../../assets/assets.js'
 import {
@@ -7,15 +7,18 @@ import {
   getUserCatalog,
   getUserReviews,
   getPlaylists,
-  getFollows,
+  getUserFollows,
   removeCatalogEntry,
   getMyGuides,
   deleteGuide,
-  uploadImage
 } from '../../api'
+import { logout } from '../../auth'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
 import GenreGraph from '../../components/genregraph/GenreGraph'
+import Avatar from '../../components/Avatar'
+import AvatarUpload from '../../components/AvatarUpload'
+import UserList from '../../components/UserList'
 
 
 const STATUS_LABELS = {
@@ -23,6 +26,12 @@ const STATUS_LABELS = {
   completed: 'Completed',
   dropped: 'Dropped',
   want_to_play: 'Want to Play',
+}
+
+const EMPTY_PEOPLE = {
+  friends: "No friends yet. Follow someone and if they follow you back you'll be friends.",
+  followers: 'No followers yet.',
+  following: 'Not following anyone yet.',
 }
 
 const VISIBILITY_STYLES = {
@@ -37,14 +46,12 @@ function MyProfile({ onProfileUpdate }) {
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
-  const [friends, setFriends] = useState([])
-  const [following, setFollowing] = useState([])
+  const [follows, setFollows] = useState({ followers: [], following: [] })
   const [guides, setGuides] = useState([])
   const [activeTab, setActiveTab] = useState('catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
-  const fileInputRef = useRef(null)
   const [uploading, setUploading] = useState(false)
 
   // Edit form state
@@ -61,25 +68,20 @@ function MyProfile({ onProfileUpdate }) {
       try {
         const me = await getMe()
         setProfile(me)
-        setEditDisplayName(me.display_name || '')
-        setEditBio(me.bio || '')
-        setEditStatus(me.status || '')
-        setEditAvatarUrl(me.avatar_url || '')
 
         const [catalogData, reviewsData, playlistsData, followsData, guidesData] =
           await Promise.all([
             getUserCatalog(me.id),
             getUserReviews(me.id),
             getPlaylists(me.id),
-            getFollows(),
+            getUserFollows(me.id),
             getMyGuides(),
           ])
 
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
-        setFriends(followsData.users?.filter(u => u.is_mutual) || [])
-        setFollowing(followsData.users?.filter(u => !u.is_mutual) || [])
+        setFollows(followsData)
         setGuides(guidesData)
       } catch (err) {
         setError(err.message)
@@ -90,28 +92,20 @@ function MyProfile({ onProfileUpdate }) {
     load()
   }, [])
 
-  async function handleAvatarUpload(e) {
-    const file = e.target.files[0]
-    if (!file) return
-
-    if (file.size > 5 * 1024 * 1024) { // 5MB limit for avatars
-      setSaveError('Avatar must be under 5MB')
-      return
-    }
-
-    setUploading(true)
+  function startEditing() {
+    setEditDisplayName(profile.display_name || '')
+    setEditBio(profile.bio || '')
+    setEditStatus(profile.status || '')
+    setEditAvatarUrl(profile.avatar_url || '')
     setSaveError('')
-    try {
-      // We pass 'avatar' as the purpose so it goes to the /avatars prefix
-      const finalUrl = await uploadImage(file, 'avatar')
-      setEditAvatarUrl(finalUrl)
-    } catch (err) {
-      setSaveError('Upload failed: ' + err.message)
-    } finally {
-      setUploading(false)
-      e.target.value = '' // Reset input
-    }
+    setEditing(true)
   }
+
+  async function handleLogout() {
+    await logout()
+    nav('/login')
+  }
+
   async function handleSave(e) {
     e.preventDefault()
     setSaveError('')
@@ -175,6 +169,10 @@ function MyProfile({ onProfileUpdate }) {
     return acc
   }, {})
 
+  const { followers, following } = follows
+  const friends = following.filter(person => person.is_mutual)
+  const people = { friends, followers, following }
+
   const publishedGuides = guides.filter(g => g.visibility === 'public')
   const draftGuides = guides.filter(g => g.visibility === 'draft')
   const privateGuides = guides.filter(g => g.visibility === 'private')
@@ -191,21 +189,20 @@ function MyProfile({ onProfileUpdate }) {
         <div className="py-8 flex flex-wrap sm:flex-nowrap items-start gap-6">
           {/* Avatar */}
           <div className="shrink-0">
-            {profile.avatar_url ? (
-              <img
-                src={profile.avatar_url}
-                className="w-24 h-24 rounded-full object-cover ring-2 ring-purple-500"
-                alt={profile.username}
-              />
+            {editing ? (
+              <label htmlFor="avatar-file" className={`relative block rounded-full overflow-hidden ring-2 ring-purple-500 group ${uploading ? '' : 'cursor-pointer'}`}>
+                <Avatar url={editAvatarUrl} username={profile.username} className="w-24 h-24 text-3xl" />
+                <span className={`absolute inset-0 flex items-center justify-center text-xs text-white bg-black/60 transition-opacity ${uploading ? '' : 'opacity-0 group-hover:opacity-100'}`}>
+                  {uploading ? 'Uploading...' : 'Change'}
+                </span>
+              </label>
             ) : (
-              <div className="w-24 h-24 rounded-full bg-purple-900 flex items-center justify-center text-3xl font-bold text-white ring-2 ring-purple-500">
-                {profile.username?.[0]?.toUpperCase()}
-              </div>
+              <Avatar url={profile.avatar_url} username={profile.username} className="w-24 h-24 text-3xl ring-2 ring-purple-500" />
             )}
           </div>
 
           {/* Info or edit form */}
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             {editing ? (
               <form onSubmit={handleSave} className="space-y-3 max-w-md">
                 <div>
@@ -234,44 +231,20 @@ function MyProfile({ onProfileUpdate }) {
                     className="w-full px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
                   />
                 </div>
-                <div>
-                <label className="block text-xs text-zinc-400 mb-1">Avatar</label>
-                <div className="flex gap-2">
-                  <input
-                    value={editAvatarUrl}
-                    onChange={e => setEditAvatarUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="flex-1 px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                  />
-                  
-                  {/* Hidden File Input */}
-                  <input 
-                    type="file"
-                    ref={fileInputRef}
-                    onChange={handleAvatarUpload}
-                    accept="image/*"
-                    className="hidden"
-                  />
-                  
-                  {/* Upload Trigger Button */}
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current.click()}
-                    className="px-3 py-2 text-xs bg-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-600 transition-colors disabled:opacity-50"
-                  >
-                    {uploading ? '...' : 'Upload'}
-                  </button>
-                </div>
-                <p className="text-[10px] text-zinc-500 mt-1">Paste a URL or upload a file</p>
-              </div>
+                <AvatarUpload
+                  inputId="avatar-file"
+                  currentUrl={profile.avatar_url || ''}
+                  onChange={setEditAvatarUrl}
+                  uploading={uploading}
+                  setUploading={setUploading}
+                />
                 {saveError && (
                   <p className="text-red-400 text-sm">{saveError}</p>
                 )}
                 <div className="flex gap-3">
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || uploading}
                     className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
                   >
                     {saving ? 'Saving...' : 'Save'}
@@ -288,7 +261,7 @@ function MyProfile({ onProfileUpdate }) {
             ) : (
               <>
                 <div className="flex items-center gap-4 flex-wrap">
-                  <h1 className="text-2xl font-bold text-white">
+                  <h1 className="text-xl sm:text-2xl font-bold text-white wrap-anywhere">
                     {profile.display_name || profile.username}
                   </h1>
                   <span className="text-zinc-500 text-sm">@{profile.username}</span>
@@ -320,27 +293,37 @@ function MyProfile({ onProfileUpdate }) {
                     <span className="text-white font-bold">{playlists.length}</span>
                     <span className="text-zinc-500 ml-1">playlists</span>
                   </div>
-                  <div>
-                    <span className="text-white font-bold">{friends.length}</span>
-                    <span className="text-zinc-500 ml-1">friends</span>
-                  </div>
-                  <div>
-                    <span className="text-white font-bold">{following.length}</span>
-                    <span className="text-zinc-500 ml-1">following</span>
-                  </div>
+                  {Object.entries(people).map(([tab, list]) => (
+                    <button key={tab} onClick={() => setActiveTab(tab)} className="group cursor-pointer">
+                      <span className="text-white font-bold">{list.length}</span>
+                      <span className="text-zinc-500 group-hover:text-[#B68EDA] transition-colors ml-1">{tab}</span>
+                    </button>
+                  ))}
                 </div>
               </>
             )}
           </div>
 
-          {/* Edit button */}
+          {/* Edit, settings and logout buttons */}
           {!editing && (
-            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
+            <div className="w-full sm:w-auto shrink-0 flex sm:flex-col gap-2">
               <button
-                onClick={() => setEditing(true)}
-                className="px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
+                onClick={startEditing}
+                className="flex-auto sm:flex-none px-3 sm:px-4 py-2 text-sm whitespace-nowrap text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors cursor-pointer"
               >
                 Edit Profile
+              </button>
+              <Link
+                to="/settings"
+                className="flex-auto sm:flex-none px-3 sm:px-4 py-2 text-sm whitespace-nowrap text-center text-zinc-400 border border-zinc-700 rounded-lg hover:text-white hover:border-zinc-500 transition-colors"
+              >
+                Settings
+              </Link>
+              <button
+                onClick={handleLogout}
+                className="flex-auto sm:flex-none px-3 sm:px-4 py-2 text-sm whitespace-nowrap text-zinc-400 border border-zinc-700 rounded-lg hover:text-red-400 hover:border-red-900/60 hover:bg-red-900/10 transition-colors cursor-pointer"
+              >
+                Log out
               </button>
             </div>
           )}
@@ -348,7 +331,7 @@ function MyProfile({ onProfileUpdate }) {
 
         {/* Tabs */}
         <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
-          {['catalog', 'reviews', 'guides', 'playlists', 'friends', 'following'].map(tab => (
+          {['catalog', 'reviews', 'guides', 'playlists', ...Object.keys(people)].map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -566,82 +549,9 @@ function MyProfile({ onProfileUpdate }) {
         </div>
         )}
 
-        {/* Friends tab */}
-        {activeTab === 'friends' && (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            {friends.length === 0 ? (
-              <p className="text-zinc-500 text-sm col-span-3">
-                No friends yet. Follow someone and if they follow you back you'll be friends.
-              </p>
-            ) : (
-              friends.map(friend => (
-                <Link
-                  key={friend.id}
-                  to={`/users/${friend.id}`}
-                  className="bg-[#1a1025] rounded-xl p-4 border border-purple-900/30 hover:border-purple-500/50 transition-colors flex items-center gap-3"
-                >
-                  {friend.avatar_url ? (
-                    <img
-                      src={friend.avatar_url}
-                      className="w-10 h-10 rounded-full object-cover"
-                      alt={friend.username}
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-purple-900 flex items-center justify-center text-white font-bold">
-                      {friend.username?.[0]?.toUpperCase()}
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-white text-sm font-medium">
-                      {friend.display_name || friend.username}
-                    </p>
-                    {friend.status && (
-                      <p className="text-zinc-500 text-xs">{friend.status}</p>
-                    )}
-                  </div>
-                </Link>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* Following tab */}
-        {activeTab === 'following' && (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            {following.length === 0 ? (
-              <p className="text-zinc-500 text-sm col-span-3">
-                Not following anyone yet.
-              </p>
-            ) : (
-              following.map(user => (
-                <Link
-                  key={user.id}
-                  to={`/users/${user.id}`}
-                  className="bg-[#1a1025] rounded-xl p-4 border border-purple-900/30 hover:border-purple-500/50 transition-colors flex items-center gap-3"
-                >
-                  {user.avatar_url ? (
-                    <img
-                      src={user.avatar_url}
-                      className="w-10 h-10 rounded-full object-cover"
-                      alt={user.username}
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-purple-900 flex items-center justify-center text-white font-bold">
-                      {user.username?.[0]?.toUpperCase()}
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-white text-sm font-medium">
-                      {user.display_name || user.username}
-                    </p>
-                    {user.status && (
-                      <p className="text-zinc-500 text-xs">{user.status}</p>
-                    )}
-                  </div>
-                </Link>
-              ))
-            )}
-          </div>
+        {/* Friends, followers and following tabs */}
+        {people[activeTab] && (
+          <UserList users={people[activeTab]} emptyText={EMPTY_PEOPLE[activeTab]} />
         )}
       </div>
     </div>

@@ -263,15 +263,10 @@ function GuidePage({ user, sqlUser }) {
 }, [id])
 
   async function handleLike() {
-    console.log('Type:', typeof guide.like_count, 'Value:', guide.like_count);
-
-
-
     if (!user) return
     setSubmittingLike(true)
     try {
       let currentCount = Array.isArray(guide.like_count) ? Number(guide.like_count[0]) : Number(guide.like_count);
-      console.log('Type:', typeof guide.like_count, 'Value:', guide.like_count);
       if (isNaN(currentCount)) currentCount = 0;
 
       if (liked) {

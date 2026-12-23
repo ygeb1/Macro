@@ -1,11 +1,16 @@
 import express from "express";
 import sql from "mssql";
+import { getAuth } from "firebase-admin/auth";
 import { gamesContainer, getPool, requireAuth } from "../index.js";
 import { logActivity } from "./feed.js";
+import { guideContentContainer } from "./guides.js";
+import { deleteAvatars } from "./upload.js";
 
 
 const router = express.Router();
 const TOP_GENRES = 6; // points on the profile genre graph
+const MAX_USERNAME = 50; // size of the database column
+const RECENT_LOGIN_SECONDS = 5 * 60;
 
 // POST /users/register
 router.post("/register", requireAuth, async (req, res) => {
@@ -79,6 +84,105 @@ router.patch("/me", requireAuth, async (req, res) => {
   }
 });
 
+// PATCH /users/me/username
+router.patch("/me/username", requireAuth, async (req, res) => {
+  const username = req.body.username?.trim();
+  if (!username || username.length > MAX_USERNAME) {
+    return res.status(400).json({ error: `Username must be 1 to ${MAX_USERNAME} characters` });
+  }
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("firebaseUid", sql.NVarChar, req.user.uid)
+      .input("username", sql.NVarChar, username)
+      .query("UPDATE users SET username = @username WHERE firebase_uid = @firebaseUid");
+    if (!result.rowsAffected[0]) return res.status(404).json({ error: "User not found" });
+    res.json({ username });
+  } catch (err) {
+    if (err.message.includes("UNIQUE KEY constraint")) {
+      return res.status(409).json({ error: "Username already taken" });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /users/me
+// Reviews, replies, published guides and comments stay up as "Deleted user"
+router.delete("/me", requireAuth, async (req, res) => {
+  const { uid, auth_time } = req.user;
+  if (Date.now() / 1000 - auth_time > RECENT_LOGIN_SECONDS) {
+    return res.status(403).json({ error: "Confirm your password first" });
+  }
+  let transaction;
+  try {
+    const pool = await getPool();
+    transaction = pool.transaction();
+    await transaction.begin();
+
+    const user = await transaction.request()
+      .input("firebaseUid", sql.NVarChar, uid)
+      .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
+    const userId = user.recordset[0]?.id;
+    if (!userId) {
+      await transaction.rollback();
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    const { recordset: deletedGuides } = await transaction.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .query(`
+        DELETE FROM activity_log WHERE user_id = @userId;
+        DELETE FROM catalog_entries WHERE user_id = @userId;
+        DELETE FROM tag_follows WHERE user_id = @userId;
+        DELETE FROM user_follows WHERE follower_id = @userId OR following_id = @userId;
+
+        DELETE FROM likes WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = @userId);
+        DELETE FROM playlist_games WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = @userId);
+        DELETE FROM playlists WHERE user_id = @userId;
+
+        -- Drafts and private guides
+        DELETE FROM guide_likes WHERE guide_id IN (SELECT id FROM guides WHERE author_id = @userId AND ISNULL(visibility, '') <> 'public');
+        DELETE FROM guide_comments WHERE guide_id IN (SELECT id FROM guides WHERE author_id = @userId AND ISNULL(visibility, '') <> 'public');
+        DELETE FROM guides OUTPUT DELETED.id WHERE author_id = @userId AND ISNULL(visibility, '') <> 'public';
+
+        UPDATE users
+        SET firebase_uid = CONCAT('deleted:', id),
+            username = CONCAT('deleted-', id),
+            display_name = 'Deleted user',
+            avatar_url = NULL,
+            bio = NULL,
+            status = NULL
+        WHERE id = @userId;
+      `);
+
+    // Undo everything if the login can't be deleted
+    await deleteLogin(uid);
+    await transaction.commit();
+
+    const cleanup = await Promise.allSettled([
+      deleteAvatars(uid),
+      ...deletedGuides.map(({ id }) => guideContentContainer.item(id, id).delete()),
+    ]);
+    for (const { reason } of cleanup) {
+      if (reason && reason.code !== 404) console.error("Account cleanup failed:", reason.message);
+    }
+
+    res.json({ message: "Account deleted" });
+  } catch (err) {
+    await transaction?.rollback().catch(() => {});
+    console.error("Account deletion failed:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+async function deleteLogin(uid) {
+  try {
+    await getAuth().deleteUser(uid);
+  } catch (err) {
+    if (err.code !== "auth/user-not-found") throw err;
+  }
+}
+
 // GET /users/:id
 router.get("/:id", async (req, res) => {
   try {
@@ -87,7 +191,7 @@ router.get("/:id", async (req, res) => {
       .input("id", sql.UniqueIdentifier, req.params.id)
       .query(`
         SELECT id, username, display_name, avatar_url, bio, status, created_at
-        FROM users WHERE id = @id
+        FROM users WHERE id = @id AND firebase_uid NOT LIKE 'deleted:%'
       `);
     if (!result.recordset[0]) return res.status(404).json({ error: "User not found" });
     res.json(result.recordset[0]);
@@ -127,6 +231,34 @@ router.get("/:id/catalog", async (req, res) => {
         ORDER BY added_at DESC
       `);
     res.json(result.recordset);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /users/:id/follows
+router.get("/:id/follows", async (req, res) => {
+  try {
+    const pool = await getPool();
+    // Lists the people on one side of the user's follows
+    const list = (person, owner) => pool.request()
+      .input("userId", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT u.id, u.username, u.display_name, u.avatar_url, u.status,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM user_follows back
+            WHERE back.${owner} = uf.${person} AND back.${person} = uf.${owner}
+          ) THEN 1 ELSE 0 END as is_mutual
+        FROM user_follows uf
+        JOIN users u ON u.id = uf.${person}
+        WHERE uf.${owner} = @userId
+        ORDER BY u.username
+      `);
+    const [followers, following] = await Promise.all([
+      list("follower_id", "following_id"),
+      list("following_id", "follower_id"),
+    ]);
+    res.json({ followers: followers.recordset, following: following.recordset });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -10,7 +10,7 @@ const cosmosClient = new CosmosClient({
   endpoint: process.env.COSMOS_ENDPOINT,
   key: process.env.COSMOS_KEY,
 });
-const guideContentContainer = cosmosClient
+export const guideContentContainer = cosmosClient
   .database("gamedb")
   .container("guide_content");
 
@@ -274,10 +274,25 @@ router.delete("/:id", requireAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const userId = await getUserId(pool, req.user.uid);
-    await pool.request()
+    const result = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .input("userId", sql.UniqueIdentifier, userId)
-      .query("DELETE FROM guides WHERE id = @id AND author_id = @userId");
+      .query(`
+        SET XACT_ABORT ON;
+        IF EXISTS (SELECT 1 FROM guides WHERE id = @id AND author_id = @userId)
+        BEGIN
+          BEGIN TRANSACTION;
+          -- A guide can't be deleted while it has likes or comments
+          DELETE FROM guide_likes WHERE guide_id = @id;
+          DELETE FROM guide_comments WHERE guide_id = @id;
+          DELETE FROM activity_log WHERE guide_id = @id;
+          DELETE FROM guides OUTPUT DELETED.id WHERE id = @id;
+          COMMIT;
+        END
+      `);
+    if (!result.recordset?.length) {
+      return res.status(404).json({ error: "Guide not found" });
+    }
     try {
       await guideContentContainer.item(req.params.id, req.params.id).delete();
     } catch {}

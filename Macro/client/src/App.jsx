@@ -1,13 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createBrowserRouter, RouterProvider, Routes, Route, Link, Navigate } from 'react-router-dom';
-import Header from './components/header/header.jsx'
-import Module from './components/module/module.jsx'
-import Radio from './components/radio/radio.jsx'
 import Login from './pages/login/login.jsx'
-import Profile from './pages/profile/profile.jsx'
 import UserProfile from './pages/profile/UserProfile.jsx'
 import MyProfile from './pages/profile/MyProfile.jsx'
 import Game from './pages/game/game.jsx'
+import Settings from './pages/settings/Settings.jsx'
 import Search from './pages/search/search.jsx'
 import Dashboard from './pages/dashboard/Dashboard.jsx'
 import GuideEditor from './pages/guide/GuideEditor.jsx'
@@ -18,7 +15,6 @@ import CompleteProfile from './pages/login/CompleteProfile.jsx'
 import Loader from './components/loader/Loader.jsx'
 import { onAuthChange, takePendingProfile } from './auth'
 import { getMe, registerUser } from './api'
-import './App.css'
 
 
 
@@ -26,7 +22,6 @@ function App() {
   const [user, setUser] = useState(null)
   const [sqlUser, setSqlUser] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState('home')
   // Signed in to Firebase but no Macro profile yet
   const [profileMissing, setProfileMissing] = useState(false)
 
@@ -103,6 +98,9 @@ function App() {
           <Route path="/profile" element={
             user ? <MyProfile onProfileUpdate={setSqlUser} /> : <Navigate to="/login" replace />
           } />
+          <Route path="/settings" element={
+            user ? <Settings user={user} sqlUser={sqlUser} onProfileUpdate={setSqlUser} /> : <Navigate to="/login" replace />
+          } />
           
           <Route path="/" element={
             user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
@@ -112,27 +110,9 @@ function App() {
           } />
           <Route path="/games/:id" element={<Game user={user} sqlUser={sqlUser}/>} />
           <Route path="/search" element={<Search user={user} sqlUser={sqlUser} />} />
-          <Route path="/dashboard" element={
-            user ? (
-              <div className="bg">
-                <Header radio={<Radio activeTab={activeTab} onTabChange={setActiveTab} />} user={user} sqlUser={sqlUser} />
-                <div className="flex justify-center items-center min-h-screen">
-                  <Module/>
-                </div>
-              </div>
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }/>
-
           <Route path="/login" element={
             user ? <Navigate to="/dashboard" replace /> : <Login />
           }/>
-
-          <Route path="/profile" element={
-            user ? <Profile user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
-          }/>
-
         </Routes>
     </div>
   )

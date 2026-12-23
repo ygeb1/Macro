@@ -1,4 +1,5 @@
 import '../../index.css'
+import { useState } from 'react'
 import { heroImg, defaultProfile } from '../../assets/assets.js'
 import { useNavigate } from 'react-router-dom';
 import { logout } from '../../auth'
@@ -13,10 +14,15 @@ import {
   Button,
 } from "@material-tailwind/react";
 
+const MENU_ITEM = 'px-3 py-2.5 rounded-lg text-left text-[#d9c3ee] font-semibold hover:bg-purple-500/20 hover:text-white focus:bg-purple-500/20 focus:text-white active:bg-purple-500/30 active:text-white'
+// The before: line separates it from the other items
+const LOGOUT_ITEM = "relative mt-3 before:content-[''] before:absolute before:inset-x-1 before:-top-1.5 before:h-px before:bg-purple-500/25 hover:bg-red-900/30 hover:text-red-300 focus:bg-red-900/30 focus:text-red-300"
+const ACCOUNT_BUTTON = 'flex items-center rounded-xl border transition-colors cursor-pointer font-semibold text-sm lg:text-base'
 const BAR_STYLE = 'bg-linear-to-br from-[#1f152e]/40 to-[#8726B7]/1 border border-gray-300/10 rounded-xl'
 
 function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
   const nav = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false)
 
   async function handleLogout() {
     if (confirmLogout && !(await confirmLogout())) return
@@ -53,22 +59,48 @@ function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
           <HeaderSearch className={`flex order-last w-full md:order-none md:w-72 lg:w-96 xl:w-120 focus-within:border-purple-500 ${BAR_STYLE}`} />
         )}
 
-        <div className="flex items-center gap-3 lg:justify-self-end">
-          <Menu>
-            <MenuHandler className="text-[#B68EDA] px-3 py-2 lg:py-2.5 w-20 min-[360px]:w-28 sm:w-40 bg-linear-to-br from-[#1f152e]/40 to-[#8726B7]/1 border border-gray-300/10 shadow-black rounded-xl">
-              <Button>
-                <span className="block w-full truncate text-left text-sm lg:text-base font-semibold normal-case hover:underline cursor-pointer">
-                  {sqlUser?.username || 'Account'}
-                </span>
-              </Button>
-            </MenuHandler>
-            <MenuList className="z-30 text-[#B68EDA] p-3 w-40 bg-linear-to-br from-[#1f152e] to-[#160f20] border border-gray-300/10 shadow-black rounded-xl">
-              <MenuItem className="py-3 hover:underline cursor-pointer" onClick={() => nav('/profile')}>Profile</MenuItem>
-              <MenuItem className="py-3 hover:underline cursor-pointer" onClick={() => nav('/dashboard')}>Home</MenuItem>
-              <MenuItem className="py-3 hover:underline cursor-pointer" onClick={handleLogout}>Logout</MenuItem>
-            </MenuList>
-          </Menu>
-          <img className="w-10 h-10 lg:w-15 lg:h-15 shrink-0 rounded-full object-cover" src={sqlUser?.avatar_url || user?.photoURL || defaultProfile} />
+        <div className="lg:justify-self-end">
+          {user ? (
+            <Menu open={menuOpen} handler={setMenuOpen} placement="bottom-end" offset={8}>
+              <MenuHandler>
+                <button
+                  type="button"
+                  className={`${ACCOUNT_BUTTON} gap-2.5 p-1.5 pr-3 hover:text-white hover:bg-purple-500/15 hover:border-purple-500/50 focus-visible:outline-2 focus-visible:outline-purple-400 ${
+                    menuOpen
+                      ? 'text-white bg-purple-500/15 border-purple-500/50'
+                      : 'text-[#B68EDA] bg-[#1f152e]/60 border-gray-300/10'
+                  }`}
+                >
+                  <img className="w-9 h-9 lg:w-11 lg:h-11 shrink-0 rounded-lg object-cover" src={sqlUser?.avatar_url || user.photoURL || defaultProfile} alt="" />
+                  <span className="truncate max-w-16 min-[360px]:max-w-24 sm:max-w-36">
+                    {sqlUser?.username || 'Account'}
+                  </span>
+                  <svg
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className={`w-4 h-4 shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''}`}
+                  >
+                    <path d="M5 7.5l5 5 5-5" />
+                  </svg>
+                </button>
+              </MenuHandler>
+              <MenuList className="z-30 min-w-44 p-1.5 bg-[#1a1025] border border-purple-500/30 rounded-xl shadow-xl shadow-black/50">
+                <MenuItem className={MENU_ITEM} onClick={() => nav('/profile')}>Profile</MenuItem>
+                <MenuItem className={MENU_ITEM} onClick={() => nav('/settings')}>Settings</MenuItem>
+                <MenuItem className={MENU_ITEM} onClick={() => nav('/dashboard')}>Home</MenuItem>
+                <MenuItem className={`${MENU_ITEM} ${LOGOUT_ITEM}`} onClick={handleLogout}>Log out</MenuItem>
+              </MenuList>
+            </Menu>
+          ) : (
+            <Link to="/login" className={`${ACCOUNT_BUTTON} px-5 py-2.5 text-white bg-purple-700 border-purple-500/50 hover:bg-purple-800`}>
+              Log in
+            </Link>
+          )}
         </div>
       </div>
     </header>

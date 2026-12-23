@@ -1,19 +1,25 @@
 import express from "express";
 import sql from "mssql";
-import { getPool, requireAuth } from "../index.js";
+import { getPool, requireAuth, optionalAuth } from "../index.js";
 
 const router = express.Router();
 
 // GET /playlists/:id
-router.get("/:id", async (req, res) => {
+router.get("/:id", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const playlist = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
         SELECT p.*, u.username, u.display_name, u.avatar_url,
           (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as game_count,
-          (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count
+          (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count,
+          CAST(CASE WHEN EXISTS (
+            SELECT 1 FROM likes l
+            JOIN users me ON l.user_id = me.id
+            WHERE l.playlist_id = p.id AND me.firebase_uid = @firebaseUid
+          ) THEN 1 ELSE 0 END AS BIT) as liked_by_me
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.id = @id
@@ -140,7 +146,19 @@ router.delete("/:id", requireAuth, async (req, res) => {
     await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .input("userId", sql.UniqueIdentifier, userId)
-      .query("DELETE FROM playlists WHERE id = @id AND user_id = @userId");
+      .query(`
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        -- A playlist can't be deleted while it has likes or games
+        DELETE l FROM likes l
+        JOIN playlists p ON l.playlist_id = p.id
+        WHERE p.id = @id AND p.user_id = @userId;
+        DELETE pg FROM playlist_games pg
+        JOIN playlists p ON pg.playlist_id = p.id
+        WHERE p.id = @id AND p.user_id = @userId;
+        DELETE FROM playlists WHERE id = @id AND user_id = @userId;
+        COMMIT;
+      `);
     res.json({ message: "Playlist deleted" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -221,10 +239,29 @@ router.post("/:id/like", requireAuth, async (req, res) => {
       .input("userId", sql.UniqueIdentifier, userId)
       .input("playlistId", sql.UniqueIdentifier, req.params.id)
       .query(`
+        IF NOT EXISTS (SELECT 1 FROM likes WHERE user_id = @userId AND playlist_id = @playlistId)
         INSERT INTO likes (user_id, playlist_id)
         VALUES (@userId, @playlistId)
       `);
     res.status(201).json({ message: "Playlist liked" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /playlists/:id/like
+router.delete("/:id/like", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request()
+      .input("firebaseUid", sql.NVarChar, req.user.uid)
+      .input("playlistId", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        DELETE FROM likes
+        WHERE playlist_id = @playlistId
+        AND user_id = (SELECT id FROM users WHERE firebase_uid = @firebaseUid)
+      `);
+    res.json({ message: "Playlist unliked" });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

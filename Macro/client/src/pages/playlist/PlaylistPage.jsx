@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {useNavigate } from 'react-router-dom'
 import { heroImg, } from '../../assets/assets.js'
@@ -6,39 +6,10 @@ import {Button} from "@material-tailwind/react";
 
 import {
 getPlaylist,
-//likeReview,
+likePlaylist,
+unlikePlaylist,
 getMe,
 } from '../../api'
-
-// reuse api functions
-const BASE_URL = import.meta.env.VITE_API_URL;
-
-async function authHeaders() {
-const { getToken } = await import('../../auth')
-const token = await getToken()
-return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-}
-}
-
-async function likePlaylist(id) {
-const res = await fetch(`${BASE_URL}/playlists/${id}/like`, {
-    method: 'POST',
-    headers: await authHeaders(),
-})
-if (!res.ok) throw new Error('Failed to like')
-return res.json()
-}
-
-async function unlikePlaylist(id) {
-const res = await fetch(`${BASE_URL}/playlists/${id}/like`, {
-    method: 'DELETE',
-    headers: await authHeaders(),
-})
-if (!res.ok) throw new Error('Failed to unlike')
-return res.json()
-}
 
 function PlaylistPage({ user: currentUser }) {
     const nav = useNavigate();
@@ -48,6 +19,7 @@ function PlaylistPage({ user: currentUser }) {
     const [currentUserData, setCurrentUserData] = useState(null)
     const [liked, setLiked] = useState(false)
     const [likeCount, setLikeCount] = useState(0)
+    const savingLike = useRef(false)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState(null)
 
@@ -57,6 +29,7 @@ function PlaylistPage({ user: currentUser }) {
         const data = await getPlaylist(id)
         setPlaylist(data)
         setLikeCount(data.like_count || 0)
+        setLiked(!!data.liked_by_me)
 
         if (currentUser) {
             try {
@@ -74,7 +47,8 @@ function PlaylistPage({ user: currentUser }) {
 }, [id, currentUser])
 
 async function handleLike() {
-    if (!currentUser) return
+    if (!currentUser || savingLike.current) return
+    savingLike.current = true
     try {
     if (liked) {
         await unlikePlaylist(id)
@@ -87,6 +61,8 @@ async function handleLike() {
     }
     } catch (err) {
     console.error(err)
+    } finally {
+    savingLike.current = false
     }
 }
 
@@ -115,7 +91,8 @@ return (
         
 
         <div className="max-w-4xl mx-auto px-6 py-8">
-        <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
+        {/* The logo moves above the title when there is no room beside it */}
+        <div className="-ml-6 -mt-3 mb-4 min-[1360px]:absolute min-[1360px]:left-4 min-[1360px]:m-0 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
             <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
         </div>
         {/* Preview covers grid */}
@@ -190,13 +167,14 @@ return (
             {currentUser && (
             <button
                 onClick={handleLike}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm transition-colors ${
+                aria-pressed={liked}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm transition-colors cursor-pointer ${
                 liked
                     ? 'bg-purple-900/30 border-purple-500 text-purple-300'
                     : 'border-zinc-700 text-zinc-400 hover:border-purple-500'
                 }`}
             >
-                ♥ {likeCount > 0 ? likeCount : ''} Like
+                ♥ {likeCount > 0 ? likeCount : ''} {liked ? 'Liked' : 'Like'}
             </button>
             )}
 

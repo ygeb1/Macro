@@ -57,11 +57,18 @@ export async function registerUser(username, displayName, token) {
 // Users
 export const getMe = () => request("/users/me");
 export const getUser = (id) => request(`/users/${id}`);
+export const deleteAccount = () => request("/users/me", { method: "DELETE" });
+export const changeUsername = (username) =>
+  request("/users/me/username", {
+    method: "PATCH",
+    body: JSON.stringify({ username }),
+  });
 export const updateMe = (data) =>
   request("/users/me", { method: "PATCH", body: JSON.stringify(data) });
 export const getUserCatalog = (id) => request(`/users/${id}/catalog`);
 export const getUserGenres = (id) => request(`/users/${id}/genres`);
 export const getUserReviews = (id) => request(`/users/${id}/reviews`);
+export const getUserFollows = (id) => request(`/users/${id}/follows`);
 export const addToCatalog = (igdbId, status, playHours, title, coverUrl) =>
   request("/users/me/catalog", {
     method: "POST",
@@ -99,6 +106,10 @@ export const updatePlaylist = (id, title, description, visibility) =>
   });
 export const deletePlaylist = (id) =>
   request(`/playlists/${id}`, { method: "DELETE" });
+export const likePlaylist = (id) =>
+  request(`/playlists/${id}/like`, { method: "POST" });
+export const unlikePlaylist = (id) =>
+  request(`/playlists/${id}/like`, { method: "DELETE" });
 export const removeGameFromPlaylist = (playlistId, gameId) =>
   request(`/playlists/${playlistId}/games/${gameId}`, { method: "DELETE" });
 
@@ -131,27 +142,6 @@ export const deleteReview = (id) =>
   request(`/reviews/${id}`, { method: "DELETE" });
 export const likeReview = (id) =>
   request(`/reviews/${id}/like`, { method: "POST" });
-
-
-//export const getReviewReplies = (id) => request(`/reviews/${id}/replies`);
-/*
-export const postReply = (reviewId, body, parentReplyId = null) =>
-  request(`/reviews/${reviewId}/replies`, {
-    method: "POST",
-    body: JSON.stringify({ body, parentReplyId }),
-  });
-*/
-
-
-// Friends
-export const getFriends = () => request("/friends");
-export const sendFriendRequest = (userId) =>
-  request(`/friends/${userId}`, { method: "POST" });
-export const respondToFriendRequest = (friendshipId, status) =>
-  request(`/friends/${friendshipId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  });
 
 // Feed
 export const getFriendsFeed = (page = 0) => request(`/feed/friends?page=${page}`);
@@ -225,7 +215,7 @@ export async function uploadImage(file, purpose = "review") {
     }),
   });  
 
-  await fetch(uploadUrl, {
+  const res = await fetch(uploadUrl, {
     method: "PUT",
     headers: {
       "x-ms-blob-type": "BlockBlob",
@@ -233,6 +223,7 @@ export async function uploadImage(file, purpose = "review") {
     },
     body: file,
   });
+  if (!res.ok) throw apiError(res.status, "The image could not be uploaded");
 
   return processedUrl;
 }

@@ -9,11 +9,13 @@ import {
   followUser,
   unfollowUser,
   getFollowStatus,
+  getUserFollows,
   getGuides,
 } from '../../api'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
 import GenreGraph from '../../components/genregraph/GenreGraph'
+import UserList from '../../components/UserList'
 
 
 const STATUS_LABELS = {
@@ -23,14 +25,19 @@ const STATUS_LABELS = {
   want_to_play: 'Want to Play',
 }
 
-function UserProfile({ user: currentUser }) {
+const EMPTY_PEOPLE = {
+  followers: 'No followers yet.',
+  following: 'Not following anyone yet.',
+}
+
+function UserProfile({ id, user: currentUser, sqlUser }) {
   const nav = useNavigate();
-  const { id } = useParams()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
   const [guides, setGuides] = useState([])
+  const [follows, setFollows] = useState({ followers: [], following: [] })
   const [followStatus, setFollowStatus] = useState({
     is_following: false,
     follows_you: false,
@@ -41,24 +48,26 @@ function UserProfile({ user: currentUser }) {
   const [error, setError] = useState(null)
   const [followLoading, setFollowLoading] = useState(false)
 
-  const isOwnProfile = currentUser?.uid === profile?.firebase_uid
+  const isOwnProfile = sqlUser?.id === id.toUpperCase()
 
   useEffect(() => {
     async function load() {
       try {
-        const [profileData, catalogData, reviewsData, playlistsData, guidesData] =
+        const [profileData, catalogData, reviewsData, playlistsData, guidesData, followsData] =
           await Promise.all([
             getUser(id),
             getUserCatalog(id),
             getUserReviews(id),
             getPlaylists(id),
             getGuides({ userId: id }),
+            getUserFollows(id),
           ])
         setProfile(profileData)
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
         setGuides(guidesData)
+        setFollows(followsData)
 
         if (currentUser) {
           try {
@@ -68,7 +77,7 @@ function UserProfile({ user: currentUser }) {
           }
         }
       } catch (err) {
-        setError(err.message)
+        setError(err.status === 404 ? "This account doesn't exist or was deleted." : `Error: ${err.message}`)
       } finally {
         setLoading(false)
       }
@@ -95,6 +104,7 @@ function UserProfile({ user: currentUser }) {
           is_mutual: prev.follows_you,
         }))
       }
+      setFollows(await getUserFollows(id))
     } catch (err) {
       alert(err.message)
     } finally {
@@ -110,7 +120,7 @@ function UserProfile({ user: currentUser }) {
 
   if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-      Error: {error}
+      {error}
     </div>
   )
 
@@ -149,9 +159,9 @@ function UserProfile({ user: currentUser }) {
           </div>
 
           {/* Info */}
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <div className="flex items-center gap-4 flex-wrap">
-              <h1 className="text-2xl font-bold text-white">
+              <h1 className="text-xl sm:text-2xl font-bold text-white wrap-anywhere">
                 {profile.display_name || profile.username}
               </h1>
               <span className="text-zinc-500 text-sm">@{profile.username}</span>
@@ -194,18 +204,12 @@ function UserProfile({ user: currentUser }) {
                 <span className="text-white font-bold">{playlists.length}</span>
                 <span className="text-zinc-500 ml-1">playlists</span>
               </div>
-              {profile.follower_count !== undefined && (
-                <div>
-                  <span className="text-white font-bold">{profile.follower_count}</span>
-                  <span className="text-zinc-500 ml-1">followers</span>
-                </div>
-              )}
-              {profile.following_count !== undefined && (
-                <div>
-                  <span className="text-white font-bold">{profile.following_count}</span>
-                  <span className="text-zinc-500 ml-1">following</span>
-                </div>
-              )}
+              {Object.entries(follows).map(([tab, list]) => (
+                <button key={tab} onClick={() => setActiveTab(tab)} className="group cursor-pointer">
+                  <span className="text-white font-bold">{list.length}</span>
+                  <span className="text-zinc-500 group-hover:text-[#B68EDA] transition-colors ml-1">{tab}</span>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -244,7 +248,7 @@ function UserProfile({ user: currentUser }) {
 
         {/* Tabs */}
         <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
-          {['catalog', 'reviews', 'guides', 'playlists'].map(tab => (
+          {['catalog', 'reviews', 'guides', 'playlists', ...Object.keys(follows)].map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -410,9 +414,20 @@ function UserProfile({ user: currentUser }) {
           )}
         </div>
         )}
+
+        {/* Followers and following tabs */}
+        {follows[activeTab] && (
+          <UserList users={follows[activeTab]} emptyText={EMPTY_PEOPLE[activeTab]} />
+        )}
       </div>
     </div>
   )
 }
 
-export default UserProfile
+// Starts fresh for each person
+function UserProfilePage(props) {
+  const { id } = useParams()
+  return <UserProfile key={id} id={id} {...props} />
+}
+
+export default UserProfilePage

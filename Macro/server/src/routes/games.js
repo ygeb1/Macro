@@ -1,29 +1,69 @@
 import express from "express";
 import sql from "mssql";
-import { gamesContainer, getPool } from "../index.js";
+import { gamesContainer, getPool, optionalAuth } from "../index.js";
 import { igdbQuery } from "../igdb.js";
+import { findGameIds, findNicknameIds } from "../gameSearch.js";
 
 const router = express.Router();
+const SEARCH_FIELDS = `c.id, c.igdb_id, c.title, c.cover_url, c.rating,
+              c.total_rating, c.release_date, c.genres, c.platforms`;
+
+// Helper: catalog games with these ids, in the same order
+async function getGamesByIds(allIds, limit) {
+  // some IGDB games aren't in the catalog
+  const ids = allIds.slice(0, limit * 3);
+  if (ids.length === 0) return [];
+  const { resources } = await gamesContainer.items
+    .query({
+      query: `SELECT ${SEARCH_FIELDS} FROM c
+              WHERE c.igdb_id IN (${ids.map((_, i) => `@id${i}`).join(",")})`,
+      parameters: ids.map((id, i) => ({ name: `@id${i}`, value: id })),
+    })
+    .fetchAll();
+  return resources
+    .sort((a, b) => ids.indexOf(a.igdb_id) - ids.indexOf(b.igdb_id))
+    .slice(0, limit);
+}
+
+// Helper: catalog games matching a title filter, most rated first
+async function searchCatalog(where, search, limit) {
+  const { resources } = await gamesContainer.items
+    .query({
+      query: `SELECT ${SEARCH_FIELDS}
+              FROM c 
+              WHERE ${where}
+              ORDER BY c.total_rating_count DESC
+              OFFSET 0 LIMIT @limit`,
+      parameters: [
+        { name: "@search", value: search },
+        { name: "@limit", value: limit },
+      ],
+    })
+    .fetchAll();
+  return resources;
+}
 
 // GET /games?search=zelda
+// Exact title matches come first
+// Searches the catalog directly when IGDB fails or finds nothing
 router.get("/", async (req, res) => {
   const search = req.query.search || ""
   const limit = parseInt(req.query.limit) || 20
   try {
-    const { resources } = await gamesContainer.items
-      .query({
-        query: `SELECT c.id, c.igdb_id, c.title, c.cover_url, c.rating, 
-                c.total_rating, c.release_date, c.genres, c.platforms
-                FROM c 
-                WHERE CONTAINS(LOWER(c.title), LOWER(@search))
-                OFFSET 0 LIMIT @limit`,
-        parameters: [
-          { name: "@search", value: search },
-          { name: "@limit", value: limit },
-        ],
-      })
-      .fetchAll()
-    res.json(resources)
+    const ids = await findGameIds(search).catch(err => {
+      console.error("IGDB search failed:", err.message);
+      return [];
+    });
+    const games = await getGamesByIds(ids, limit);
+    if (games.length > 0) return res.json(games);
+
+    const [exact, nicknamed, partial] = await Promise.all([
+      searchCatalog("STRINGEQUALS(c.title, @search, true)", search, limit),
+      getGamesByIds(findNicknameIds(search), limit),
+      searchCatalog("CONTAINS(LOWER(c.title), LOWER(@search))", search, limit),
+    ]);
+    const byId = new Map([...exact, ...nicknamed, ...partial].map(g => [g.id, g]));
+    res.json([...byId.values()].slice(0, limit));
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -72,13 +112,19 @@ router.get("/:id", async (req, res) => {
 });
 
 // GET /games/:id/reviews
-router.get("/:id/reviews", async (req, res) => {
+router.get("/:id/reviews", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("igdbId", sql.NVarChar, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
-        SELECT r.*, u.username, u.display_name, u.avatar_url
+        SELECT r.*, u.username, u.display_name, u.avatar_url,
+          CAST(CASE WHEN EXISTS (
+            SELECT 1 FROM likes l
+            JOIN users me ON l.user_id = me.id
+            WHERE l.review_id = r.id AND me.firebase_uid = @firebaseUid
+          ) THEN 1 ELSE 0 END AS BIT) as liked_by_me
         FROM reviews r
         JOIN users u ON r.user_id = u.id
         WHERE r.igdb_id = @igdbId

@@ -6,6 +6,10 @@ import { igdbQuery } from "../igdb.js";
 const router = express.Router();
 const PAGE_SIZE = 10;
 const TRENDING_LIMIT = 50; // max games ranked by /feed/trending
+const TRENDING_PAGE_SIZE = 24; // games per page
+const UPCOMING_LIMIT = 24; // games in the upcoming carousel
+const CAROUSEL_ACTIVITY_LIMIT = 10; // feed items under each home carousel
+const ACTIVITY_PER_GAME = 3; // feed items per game before filling up
 
 // Helper: get user id from firebase uid 
 async function getUserId(pool, firebaseUid) {
@@ -14,6 +18,42 @@ async function getUserId(pool, firebaseUid) {
     .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
   return result.recordset[0]?.id;
 }
+
+// Helper: the game fields logActivity stores
+export async function getGameActivityFields(igdbId) {
+  try {
+    const { resource: game } = await gamesContainer.item(igdbId, igdbId).read();
+    if (!game) return {};
+    return {
+      gameGenres: game.genres?.map(g => g.id).join(","),
+      gamePlatforms: game.platforms?.map(p => p.id).join(","),
+      gameThemes: game.themes?.map(t => t.id).join(","),
+      gameTitle: game.title,
+      gameCoverUrl: game.cover_url,
+    };
+  } catch (err) {
+    console.error("Game lookup for activity failed:", err.message);
+    return {};
+  }
+}
+
+const REVIEW_COLUMNS = `
+          r.body as review_body,
+          r.rating as review_rating,
+          COALESCE(r.title, al.game_title) as review_game_title,
+          COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
+          ru.username as review_author_username,
+          ru.display_name as review_author_display_name,
+          ru.avatar_url as review_author_avatar_url,
+          rep.body as reply_body`;
+const REVIEW_JOINS = `
+        LEFT JOIN reviews r ON al.review_id = r.id
+        LEFT JOIN users ru ON r.user_id = ru.id
+        LEFT JOIN replies rep ON al.reply_id = rep.id`;
+const VISIBLE_ITEMS = `
+        (al.type != 'like' OR r.id IS NOT NULL)
+        AND (al.type != 'reply' OR rep.id IS NOT NULL)
+        AND (al.type != 'guide_publish' OR g.visibility = 'public')`;
 
 // Helper: log activity 
 export async function logActivity(pool, {
@@ -49,6 +89,54 @@ export async function logActivity(pool, {
     `);
 }
 
+// Helper: latest activity on the given games
+async function getGamesActivity(pool, userId, gameIds) {
+  if (gameIds.length === 0) return [];
+
+  const request = pool.request().input("userId", sql.UniqueIdentifier, userId);
+  gameIds.forEach((id, i) => request.input(`gid${i}`, sql.NVarChar, id));
+
+  const result = await request.query(`
+        SELECT * FROM (
+        SELECT TOP ${CAROUSEL_ACTIVITY_LIMIT} * FROM (
+        SELECT
+          ROW_NUMBER() OVER (PARTITION BY al.igdb_id ORDER BY al.created_at DESC) as game_rank,
+          al.id,
+          al.type,
+          al.igdb_id,
+          al.review_id,
+          al.reply_id,
+          al.guide_id,
+          al.created_at,
+          u.id as actor_id,
+          u.username as actor_username,
+          u.display_name as actor_display_name,
+          u.avatar_url as actor_avatar_url,
+          ${REVIEW_COLUMNS},
+          g.title as guide_title,
+          g.summary as guide_summary,
+          g.game_title as guide_game_title,
+          g.game_cover_url as guide_game_cover
+        FROM activity_log al
+        JOIN users u ON al.user_id = u.id
+        ${REVIEW_JOINS}
+        LEFT JOIN guides g ON al.guide_id = g.id
+        WHERE al.igdb_id IN (${gameIds.map((_, i) => `@gid${i}`).join(",")})
+        AND al.type IN ('review', 'like', 'reply', 'guide_publish', 'catalog_add')
+        AND ${VISIBLE_ITEMS}
+        AND (al.type != 'review' OR r.id IS NOT NULL)
+        AND (al.type != 'catalog_add' OR (
+          EXISTS (SELECT 1 FROM user_follows WHERE follower_id = @userId AND following_id = al.user_id)
+          AND EXISTS (SELECT 1 FROM user_follows WHERE follower_id = al.user_id AND following_id = @userId)
+        ))
+        ) ranked
+        ORDER BY CASE WHEN game_rank <= ${ACTIVITY_PER_GAME} THEN 0 ELSE 1 END, created_at DESC
+        ) picked
+        ORDER BY created_at DESC
+      `);
+  return result.recordset;
+}
+
 // GET /feed/friends 
 router.get("/friends", requireAuth, async (req, res) => {
   const page = parseInt(req.query.page) || 0;
@@ -76,20 +164,11 @@ router.get("/friends", requireAuth, async (req, res) => {
           u.username as actor_username,
           u.display_name as actor_display_name,
           u.avatar_url as actor_avatar_url,
-          r.body as review_body,
-          r.rating as review_rating,
-          COALESCE(r.title, al.game_title) as review_game_title,
-          COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
+          ${REVIEW_COLUMNS},
           g.title as guide_title,
           g.summary as guide_summary,
           g.game_title as guide_game_title,
           g.game_cover_url as guide_game_cover,
-          lr.body as subject_review_body,
-          lr.rating as subject_review_rating,
-          lr.title as subject_game_title,
-          lr.cover_url as subject_game_cover,
-          lu.username as subject_user_username,
-          lu.display_name as subject_user_display_name,
           ce.title as catalog_game_title,
           ce.cover_url as catalog_game_cover,
           p.title as playlist_title,
@@ -105,12 +184,9 @@ router.get("/friends", requireAuth, async (req, res) => {
           ) as playlist_cover_previews_json
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
-        LEFT JOIN reviews r ON al.review_id = r.id AND al.type = 'review'
+        ${REVIEW_JOINS}
         LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-        LEFT JOIN likes lk ON al.type = 'like' AND lk.review_id = al.review_id
-        LEFT JOIN reviews lr ON lk.review_id = lr.id
-        LEFT JOIN users lu ON lr.user_id = lu.id
         LEFT JOIN catalog_entries ce ON al.user_id = ce.user_id 
           AND al.igdb_id = ce.igdb_id 
           AND al.type = 'catalog_add'
@@ -124,6 +200,7 @@ router.get("/friends", requireAuth, async (req, res) => {
             AND uf2.following_id = @userId
           )
         )
+        AND ${VISIBLE_ITEMS}
         ORDER BY al.created_at DESC
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
@@ -200,10 +277,7 @@ router.get("/following", requireAuth, async (req, res) => {
           u.username as actor_username,
           u.display_name as actor_display_name,
           u.avatar_url as actor_avatar_url,
-          r.body as review_body,
-          r.rating as review_rating,
-          COALESCE(r.title, al.game_title) as review_game_title,
-          COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
+          ${REVIEW_COLUMNS},
           p.title as playlist_title,
           p.id as playlist_id,
           (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
@@ -236,7 +310,7 @@ router.get("/following", requireAuth, async (req, res) => {
           ) THEN 1 ELSE 0 END as is_friend
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
-        LEFT JOIN reviews r ON al.review_id = r.id
+        ${REVIEW_JOINS}
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
         LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
         WHERE (
@@ -256,6 +330,7 @@ router.get("/following", requireAuth, async (req, res) => {
             WHERE st.value IN (SELECT value FROM STRING_SPLIT(@themeList, ','))
           ))
         )
+        AND ${VISIBLE_ITEMS}
         -- NEW: Ensure catalog_adds only show for mutual friends, never for viral Discovery
         AND (al.type != 'catalog_add' OR EXISTS (
             SELECT 1 FROM user_follows uf1
@@ -309,34 +384,75 @@ router.get("/following", requireAuth, async (req, res) => {
   }
 });
 
-// Helper: top rated games from the cosmos catalog, used by /feed/trending when
-// there is no recent activity. Capped at TRENDING_LIMIT like the activity list.
-async function getTopRatedGames(offset) {
-  if (offset >= TRENDING_LIMIT) return [];
-  const { resources } = await gamesContainer.items
-    .query({
-      query: `
-        SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
-        c.genres, c.platforms, c.release_date
-        FROM c
-        WHERE c.total_rating_count > 100
-        ORDER BY c.total_rating DESC
-        OFFSET @offset LIMIT @limit
-      `,
-      parameters: [
-        { name: "@offset", value: offset },
-        { name: "@limit", value: PAGE_SIZE },
-      ],
-    })
-    .fetchAll();
-  return resources.map(g => ({ ...g, macro_score: 0, trending_score: g.total_rating }));
+const TOP_RATED_MONTHS = 2;       // how recent a release must be
+const TOP_RATED_MIN_RATINGS = 10; // ratings needed to qualify
+const TOP_RATED_MIN_SCORE = 70;
+const TOP_RATED_CACHE_MS = 10 * 60 * 1000;
+let topRatedCache = { expiresAt: 0, games: [] };
+
+function igdbImage(url, size) {
+  return url ? `https:${url.replace("t_thumb", size)}` : null;
 }
 
-const HYPED_UPCOMING_LIMIT = 10; // most hyped upcoming games added to trending
+// Helper: top rated new releases from IGDB
+async function getTopRatedGames() {
+  if (Date.now() < topRatedCache.expiresAt) return topRatedCache.games;
+
+  const since = new Date();
+  since.setMonth(since.getMonth() - TOP_RATED_MONTHS);
+  const from = Math.floor(since.getTime() / 1000);
+  const now = Math.floor(Date.now() / 1000);
+
+  try {
+    const rated = await igdbQuery("games", `
+      fields name, summary, total_rating, first_release_date, release_dates.date, release_dates.human,
+        cover.url, screenshots.url, genres.name;
+      where first_release_date >= ${from} & first_release_date <= ${now}
+        & total_rating_count >= ${TOP_RATED_MIN_RATINGS} & total_rating >= ${TOP_RATED_MIN_SCORE}
+        & version_parent = null;
+      sort total_rating desc;
+      limit 100;`);
+
+    let inCatalog = new Set();
+    if (rated.length > 0) {
+      const { resources } = await gamesContainer.items
+        .query({
+          query: `SELECT VALUE c.igdb_id FROM c WHERE c.igdb_id IN (${rated.map((_, i) => `@id${i}`).join(",")})`,
+          parameters: rated.map((g, i) => ({ name: `@id${i}`, value: String(g.id) })),
+        })
+        .fetchAll();
+      inCatalog = new Set(resources);
+    }
+
+    const games = rated
+      .filter(g => inCatalog.has(String(g.id)))
+      .slice(0, TRENDING_PAGE_SIZE)
+      .map(g => ({
+        igdb_id: String(g.id),
+        title: g.name,
+        summary: g.summary || null,
+        cover_url: igdbImage(g.cover?.url, "t_cover_big"),
+        screenshots: g.screenshots?.map(s => igdbImage(s.url, "t_screenshot_big")).filter(Boolean) || [],
+        genres: g.genres?.map(genre => ({ id: String(genre.id), name: genre.name })) || [],
+        release_date: g.first_release_date,
+        release_label: releaseLabel(g),
+        total_rating: g.total_rating,
+        macro_score: 0,
+        trending_score: g.total_rating,
+      }));
+    topRatedCache = { expiresAt: Date.now() + TOP_RATED_CACHE_MS, games };
+  } catch (err) {
+    console.error("Trending: top rated lookup failed:", err.message);
+  }
+  return topRatedCache.games;
+}
+
+
+const HYPED_UPCOMING_LIMIT = 60;
 const HYPE_WEIGHT = 0.2;         // weight of hype score (0-100) in trending score
 const HYPE_FULL_SCORE = 1000;    // hypes needed for the full hype score
 const HYPE_CACHE_MS = 10 * 60 * 1000;
-let hypeCache = { key: null, expiresAt: 0, value: null };
+let liveCache = { key: null, expiresAt: 0, value: null };
 
 // Helper: hype score 0-100 on a log scale (10 hypes = 33, 100 = 67, 1000+ = 100)
 function hypeScore(hypes) {
@@ -344,37 +460,95 @@ function hypeScore(hypes) {
   return Math.min(Math.log10(hypes + 1) / Math.log10(HYPE_FULL_SCORE + 1), 1) * 100;
 }
 
-// Helper: IGDB hype counts for the given games plus the most hyped upcoming
-// games. Hype only adjusts trending, so an IGDB failure returns no hype data
-// instead of failing the feed. Cached so paging doesn't re-query IGDB.
-async function getHypes(igdbIds) {
+const POPULARITY_WEIGHT = 0.4; // weight of popularity in trending score
+const POPULAR_LIMIT = 12;      // popular games ranked in trending
+const POPULAR_MONTHS = 12;     // how recent a popular game must be
+const EARLY_STATUSES = [2, 3, 4]; // IGDB's alpha, beta and early access
+const POPULARITY_DEPTH = 500;  // games per signal to look up
+const POPULARITY_CACHE_MS = 60 * 60 * 1000;
+// weight of each IGDB PopScore signal
+const POPULARITY_SIGNALS = {
+  1: 0.4,  // IGDB page visits
+  2: 0.3,  // IGDB "want to play"
+  34: 0.3, // Twitch hours watched today
+};
+let popularityCache = { expiresAt: 0, value: {} };
+
+// Helper: the most popular games on IGDB
+async function getPopularity() {
+  if (Date.now() < popularityCache.expiresAt) return popularityCache.value;
+  try {
+    const signals = await igdbQuery("multiquery", Object.keys(POPULARITY_SIGNALS).map(type => `
+      query popularity_primitives "${type}" {
+        fields game_id, value; where popularity_type = ${type}; sort value desc; limit ${POPULARITY_DEPTH};
+      };`).join(""));
+
+    const totals = {};
+    signals.forEach(({ name, result }) => {
+      result?.forEach(({ game_id, value }) => {
+        totals[game_id] ??= { score: 0, signals: 0 };
+        totals[game_id].score += (value / result[0].value) * 100 * POPULARITY_SIGNALS[name];
+        totals[game_id].signals += 1;
+      });
+    });
+    const value = Object.fromEntries(
+      Object.entries(totals)
+        .filter(([, t]) => t.signals >= 2)
+        .map(([id, t]) => [id, t.score])
+    );
+    popularityCache = { expiresAt: Date.now() + POPULARITY_CACHE_MS, value };
+  } catch (err) {
+    console.error("Trending: IGDB popularity lookup failed:", err.message);
+  }
+  return popularityCache.value;
+}
+
+function releaseLabel(game) {
+  return game.release_dates?.find(d => d.date === game.first_release_date)?.human || null;
+}
+
+// Helper: live IGDB details for the given and most hyped games
+async function getLiveDetails(igdbIds) {
   const ids = igdbIds.filter(id => /^\d+$/.test(id));
   const key = [...ids].sort().join(",");
-  if (hypeCache.key === key && Date.now() < hypeCache.expiresAt) return hypeCache.value;
+  if (liveCache.key === key && Date.now() < liveCache.expiresAt) return liveCache.value;
 
   const now = Math.floor(Date.now() / 1000);
+  const fields = "fields hypes, total_rating, game_status, version_parent, first_release_date, release_dates.date, release_dates.human;";
   try {
     const [known, upcoming] = await Promise.all([
       ids.length > 0
-        ? igdbQuery("games", `fields hypes; where id = (${ids.join(",")}) & hypes != null; limit ${ids.length};`)
+        ? igdbQuery("games", `${fields} where id = (${ids.join(",")}); limit ${ids.length};`)
         : [],
-      igdbQuery("games", `fields hypes; where hypes != null & first_release_date > ${now}; sort hypes desc; limit ${HYPED_UPCOMING_LIMIT};`),
+      igdbQuery("games", `${fields} where hypes != null & first_release_date > ${now}; sort hypes desc; limit ${HYPED_UPCOMING_LIMIT};`),
     ]);
-    const hypeMap = {};
-    [...known, ...upcoming].forEach(g => { hypeMap[String(g.id)] = g.hypes; });
-    const value = { hypeMap, upcomingIds: upcoming.map(g => String(g.id)) };
-    hypeCache = { key, expiresAt: Date.now() + HYPE_CACHE_MS, value };
+    const liveMap = {};
+    [...known, ...upcoming].forEach(g => {
+      const released = g.first_release_date && g.first_release_date <= now;
+      liveMap[String(g.id)] = {
+        //stops counting hype once a game is out
+        hypes: released ? 0 : g.hypes || 0,
+        total_rating: g.total_rating,
+        is_early: EARLY_STATUSES.includes(g.game_status),
+        is_edition: Boolean(g.version_parent),
+        release_date: g.first_release_date,
+        release_label: releaseLabel(g),
+      };
+    });
+    const value = { liveMap, upcomingIds: upcoming.map(g => String(g.id)) };
+    liveCache = { key, expiresAt: Date.now() + HYPE_CACHE_MS, value };
     return value;
   } catch (err) {
-    console.error("Trending: IGDB hype lookup failed:", err.message);
-    return { hypeMap: {}, upcomingIds: [] };
+    console.error("Trending: IGDB live details lookup failed:", err.message);
+    return { liveMap: {}, upcomingIds: [] };
   }
 }
 
 // GET /feed/trending
+// Returns the games and activity for both home carousels
 router.get("/trending", requireAuth, async (req, res) => {
   const page = Math.max(parseInt(req.query.page) || 0, 0);
-  const offset = page * PAGE_SIZE;
+  const offset = page * TRENDING_PAGE_SIZE;
 
   try {
     const pool = await getPool();
@@ -404,11 +578,12 @@ router.get("/trending", requireAuth, async (req, res) => {
         OFFSET 0 ROWS FETCH NEXT ${TRENDING_LIMIT} ROWS ONLY
       `);
 
-    // candidates: games with recent macro activity plus the most hyped
-    // upcoming games on IGDB
+    // games to rank
     const activityIds = activityResult.recordset.map(r => r.igdb_id);
-    const { hypeMap, upcomingIds } = await getHypes(activityIds);
-    const igdbIds = [...new Set([...activityIds, ...upcomingIds])];
+    const popularity = await getPopularity();
+    const knownIds = [...new Set([...activityIds, ...Object.keys(popularity)])];
+    const { liveMap, upcomingIds } = await getLiveDetails(knownIds);
+    const igdbIds = [...new Set([...knownIds, ...upcomingIds])];
 
     // fetch game details from cosmos for the candidates
     let games = [];
@@ -417,7 +592,8 @@ router.get("/trending", requireAuth, async (req, res) => {
         .query({
           query: `
             SELECT c.igdb_id, c.title, c.cover_url, c.total_rating,
-            c.genres, c.platforms, c.themes, c.developers, c.franchise, c.release_date
+            c.genres, c.platforms, c.themes, c.developers, c.franchise, c.release_date,
+            c.summary, c.screenshots
             FROM c WHERE c.igdb_id IN (${igdbIds.map((_, i) => `@id${i}`).join(',')})
           `,
           parameters: igdbIds.map((id, i) => ({ name: `@id${i}`, value: id })),
@@ -425,13 +601,15 @@ router.get("/trending", requireAuth, async (req, res) => {
         .fetchAll());
     }
 
-    // nothing trending on Macro this week and no hype data from IGDB (or none
-    // of those games are in the catalog): fall back to top rated games
+    // fall back to top rated new releases
     if (games.length === 0) {
+      const topRated = page === 0 ? await getTopRatedGames() : [];
       return res.json({
         type: "top_rated",
-        games: await getTopRatedGames(offset),
-        activity: [],
+        games: topRated,
+        activity: await getGamesActivity(pool, userId, topRated.map(g => g.igdb_id)),
+        upcoming: [],
+        upcomingActivity: [],
       });
     }
 
@@ -441,11 +619,14 @@ router.get("/trending", requireAuth, async (req, res) => {
       scoreMap[r.igdb_id] = r.macro_score;
     });
 
-    // calculate trending score with hype and follow boost
-    const trending = games.map(game => {
+    // calculate trending score, without special editions
+    const ranked = games.filter(game => !liveMap[game.igdb_id]?.is_edition).map(game => {
       const macroScore = scoreMap[game.igdb_id] || 0;
-      const igdbScore = game.total_rating || 50;
-      const hypes = hypeMap[game.igdb_id] || 0;
+      const live = liveMap[game.igdb_id];
+      const totalRating = live?.total_rating || game.total_rating;
+      const igdbScore = totalRating || 50;
+      const hypes = live?.hypes || 0;
+      const popularityScore = popularity[game.igdb_id] || 0;
 
       const isFollowed = followed.some(f =>
         (f.tag_type === 'genre' && game.genres?.some(g => g.id === f.tag_id)) ||
@@ -457,55 +638,69 @@ router.get("/trending", requireAuth, async (req, res) => {
 
       const followBoost = isFollowed ? 1.3 : 1.0;
       const trendingScore =
-        ((igdbScore * 0.4) + (macroScore * 0.6) + (hypeScore(hypes) * HYPE_WEIGHT)) * followBoost;
+        ((igdbScore * 0.4) + (macroScore * 0.6) + (hypeScore(hypes) * HYPE_WEIGHT) +
+          (popularityScore * POPULARITY_WEIGHT)) * followBoost;
 
-      return { ...game, macro_score: macroScore, hypes, trending_score: trendingScore };
+      return {
+        ...game,
+        total_rating: totalRating,
+        // delayed games can lose their date
+        release_date: live ? live.release_date : game.release_date,
+        release_label: live?.release_label,
+        macro_score: macroScore,
+        hypes,
+        trending_score: trendingScore,
+      };
     })
-    .sort((a, b) => b.trending_score - a.trending_score)
-    .slice(offset, offset + PAGE_SIZE);
+    .sort((a, b) => b.trending_score - a.trending_score);
 
-    // get recent activity for these trending games
-    const trendingIds = trending.map(g => g.igdb_id);
-    let recentActivity = [];
+    const now = Math.floor(Date.now() / 1000);
+    const released = ranked.filter(g => !(g.release_date > now));
+    const upcoming = page === 0
+      ? ranked.filter(g => g.release_date > now).slice(0, UPCOMING_LIMIT)
+      : [];
 
-    if (trendingIds.length > 0) {
-      const actParams = trendingIds.map((_, i) => `@tid${i}`).join(',');
-      const actReq = pool.request();
-      trendingIds.forEach((id, i) => actReq.input(`tid${i}`, sql.NVarChar, id));
+    // popular games that are recent or still in early access
+    const since = new Date();
+    since.setMonth(since.getMonth() - POPULAR_MONTHS);
+    const popularSince = Math.floor(since.getTime() / 1000);
+    const popular = released
+      .filter(g => popularity[g.igdb_id] &&
+        (g.release_date >= popularSince || liveMap[g.igdb_id]?.is_early))
+      .sort((a, b) => popularity[b.igdb_id] - popularity[a.igdb_id]);
+    const topPopular = new Set(popular.slice(0, POPULAR_LIMIT).map(g => g.igdb_id));
+    const isTrending = g => g.igdb_id in scoreMap || topPopular.has(g.igdb_id);
+    const trending = released.filter(isTrending).slice(offset, offset + TRENDING_PAGE_SIZE);
 
-      const actResult = await actReq.query(`
-        SELECT TOP ${PAGE_SIZE}
-          al.id, al.type, al.igdb_id, al.created_at,
-          u.id as actor_id,
-          u.username as actor_username,
-          u.display_name as actor_display_name,
-          u.avatar_url as actor_avatar_url,
-          r.body as review_body,
-          r.rating as review_rating,
-          r.title as review_game_title,
-          r.cover_url as review_game_cover,
-          al.guide_id,
-          g.title as guide_title,
-          g.summary as guide_summary,
-          g.game_title as guide_game_title,
-          g.game_cover_url as guide_game_cover
-        FROM activity_log al
-        JOIN users u ON al.user_id = u.id
-        LEFT JOIN reviews r ON al.review_id = r.id AND al.type = 'review'
-        LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-        WHERE al.igdb_id IN (${actParams})
-        AND al.type IN ('review', 'guide_publish')
-        AND al.created_at > DATEADD(day, -7, GETUTCDATE())
-        ORDER BY al.created_at DESC
-      `);
-
-      recentActivity = actResult.recordset;
+    // fill the rest of the first page
+    let newReleases = [];
+    let morePopular = [];
+    if (page === 0 && trending.length < TRENDING_PAGE_SIZE) {
+      const shown = new Set(trending.map(g => g.igdb_id));
+      newReleases = (await getTopRatedGames())
+        .filter(g => !shown.has(g.igdb_id))
+        .slice(0, TRENDING_PAGE_SIZE - trending.length);
+      newReleases.forEach(g => shown.add(g.igdb_id));
+      morePopular = popular
+        .filter(g => !shown.has(g.igdb_id))
+        .slice(0, TRENDING_PAGE_SIZE - shown.size);
     }
 
+    const carouselGames = [...trending, ...newReleases, ...morePopular];
+    const [activity, upcomingActivity] = await Promise.all([
+      getGamesActivity(pool, userId, carouselGames.map(g => g.igdb_id)),
+      getGamesActivity(pool, userId, upcoming.map(g => g.igdb_id)),
+    ]);
+
+    let type = "trending";
+    if (newReleases.length > 0) type = trending.length > 0 ? "mixed" : "top_rated";
+
     res.json({
-      type: "trending",
-      games: trending,
-      activity: recentActivity,
+      type,
+      games: carouselGames,
+      activity,
+      upcoming,
+      upcomingActivity,
     });
   } catch (err) {
     console.error("Trending feed error:", err);

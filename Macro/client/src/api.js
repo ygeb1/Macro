@@ -32,7 +32,7 @@ function apiError(status, message) {
 }
 
 // Games
-export const getGames = (search = "") => request(`/games?search=${search}`);
+export const getGames = (search = "") => request(`/games?search=${encodeURIComponent(search)}`);
 export const getGame = (id) => request(`/games/${id}`);
 export const getAnticipatedGames = () => request("/games/anticipated");
 export const getGameReviews = (igdbId) => request(`/games/${igdbId}/reviews`);
@@ -60,6 +60,7 @@ export const getUser = (id) => request(`/users/${id}`);
 export const updateMe = (data) =>
   request("/users/me", { method: "PATCH", body: JSON.stringify(data) });
 export const getUserCatalog = (id) => request(`/users/${id}/catalog`);
+export const getUserGenres = (id) => request(`/users/${id}/genres`);
 export const getUserReviews = (id) => request(`/users/${id}/reviews`);
 export const addToCatalog = (igdbId, status, playHours, title, coverUrl) =>
   request("/users/me/catalog", {

@@ -1,6 +1,9 @@
 import { useState, useEffect, /*useCallback,*/ useRef } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import Header from '../../components/header/header'
+import GamePicker from '../../components/GamePicker'
+import LeaveDialog from '../../components/LeaveDialog'
+import useLeaveWarning from '../../components/useLeaveWarning'
 import {
   getGuide,
   createGuide,
@@ -373,27 +376,27 @@ function GuideEditor( {user, sqlUser}) {
 
   const [title, setTitle] = useState('')
   const [summary, setSummary] = useState('')
-  const [igdbId, setIgdbId] = useState('')
-  const [gameTitle, setGameTitle] = useState('')
-  const [gameCoverUrl, setGameCoverUrl] = useState('')
+  const [igdbId, setIgdbId] = useState(searchParams.get('igdbId') || '')
+  const [gameTitle, setGameTitle] = useState(searchParams.get('gameTitle') || '')
+  const [gameCoverUrl, setGameCoverUrl] = useState(searchParams.get('gameCoverUrl') || '')
   const [chapters, setChapters] = useState([])
   const [visibility, setVisibility] = useState('draft')
   const [guideId, setGuideId] = useState(id || null)
   const [saving, setSaving] = useState(false)
   const [lastSaved, setLastSaved] = useState(null)
   const [loading, setLoading] = useState(!isNew)
+  // What the server has
+  const [saved, setSaved] = useState({ title, summary, igdbId, chapters })
   const autoSaveRef = useRef(null)
+  // The game is fixed once saved or when opened from a game page
+  const canChangeGame = !guideId && !searchParams.get('igdbId')
 
-  useEffect(() => {
-    if (isNew) {
-      const igdbIdParam = searchParams.get('igdbId')
-      const gameTitleParam = searchParams.get('gameTitle')
-      const gameCoverParam = searchParams.get('gameCoverUrl')
-      if (igdbIdParam) setIgdbId(igdbIdParam)
-      if (gameTitleParam) setGameTitle(gameTitleParam)
-      if (gameCoverParam) setGameCoverUrl(gameCoverParam)
-    }
-  }, [])
+  const hasChanges = title !== saved.title
+    || summary !== saved.summary
+    || igdbId !== saved.igdbId
+    || JSON.stringify(chapters) !== JSON.stringify(saved.chapters)
+  // A new guide moves to its edit page after saving
+  const leaveWarning = useLeaveWarning(hasChanges, `/guides/${guideId}/edit`)
 
   useEffect(() => {
     if (!isNew) {
@@ -405,8 +408,14 @@ function GuideEditor( {user, sqlUser}) {
         setGameCoverUrl(guide.game_cover_url || '')
         setVisibility(guide.visibility)
         setChapters(guide.chapters || [])
+        setSaved({
+          title: guide.title,
+          summary: guide.summary || '',
+          igdbId: guide.igdb_id,
+          chapters: guide.chapters || [],
+        })
         setLoading(false)
-      })
+      }).catch(() => navigate(`/guides/${id}`, { replace: true }))
     }
   }, [id])
 
@@ -416,6 +425,7 @@ function GuideEditor( {user, sqlUser}) {
     if (!silent) setSaving(true)
     try {
       await saveGuideContent(guideId, chapters)
+      setSaved(prev => ({ ...prev, chapters }))
       setLastSaved(new Date())
     } catch (err) {
       if (!silent) alert(err.message)
@@ -435,9 +445,15 @@ function GuideEditor( {user, sqlUser}) {
 
   
 
+  function selectGame(game) {
+    setIgdbId(game.igdb_id)
+    setGameTitle(game.title)
+    setGameCoverUrl(game.cover_url || '')
+  }
+
   async function handleCreate() {
     if (!title.trim() || !igdbId) {
-      alert('Please enter a title and select a game')
+      alert('Please enter a title and choose a game')
       return
     }
     setSaving(true)
@@ -451,7 +467,9 @@ function GuideEditor( {user, sqlUser}) {
         visibility: 'draft',
       })
       setGuideId(newId)
+      setSaved(prev => ({ ...prev, title, summary, igdbId }))
       await saveGuideContent(newId, chapters)
+      setSaved(prev => ({ ...prev, chapters }))
       navigate(`/guides/${newId}/edit`, { replace: true })
     } catch (err) {
       alert(err.message)
@@ -465,7 +483,9 @@ function GuideEditor( {user, sqlUser}) {
     setSaving(true)
     try {
       await saveGuideContent(guideId, chapters)
+      setSaved(prev => ({ ...prev, chapters }))
       await updateGuide(guideId, { title, summary, visibility: 'public' })
+      setSaved(prev => ({ ...prev, title, summary }))
       setVisibility('public')
       setLastSaved(new Date())
       alert('Guide published!')
@@ -484,7 +504,9 @@ function GuideEditor( {user, sqlUser}) {
     setSaving(true)
     try {
       await updateGuide(guideId, { title, summary, visibility: 'draft' })
+      setSaved(prev => ({ ...prev, title, summary }))
       await saveGuideContent(guideId, chapters)
+      setSaved(prev => ({ ...prev, chapters }))
       setLastSaved(new Date())
     } catch (err) {
       alert(err.message)
@@ -526,7 +548,10 @@ function GuideEditor( {user, sqlUser}) {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-      <Header user={user} sqlUser={sqlUser}/>
+      <Header user={user} sqlUser={sqlUser} hideSearch confirmLogout={leaveWarning.confirmLogout} />
+      {leaveWarning.isAsking && (
+        <LeaveDialog onStay={leaveWarning.stay} onLeave={leaveWarning.leave} />
+      )}
       {/* Toolbar */}
       <div className="sticky top-0 z-20 bg-[#160f20] border-b border-purple-900/30 px-6 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -587,33 +612,23 @@ function GuideEditor( {user, sqlUser}) {
           />
 
           {/* Game selector */}
-          {isNew && !guideId ? (
-            <div className="flex gap-3 p-4 bg-[#160f20] rounded-xl border border-purple-900/20">
-              <div className="flex-1">
-                <label className="block text-xs text-zinc-500 mb-1">Game (IGDB ID)</label>
-                <input
-                  value={igdbId}
-                  onChange={e => setIgdbId(e.target.value)}
-                  placeholder="e.g. 119133"
-                  className="w-full px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                />
-              </div>
-              <div className="flex-1">
-                <label className="block text-xs text-zinc-500 mb-1">Game title</label>
-                <input
-                  value={gameTitle}
-                  onChange={e => setGameTitle(e.target.value)}
-                  placeholder="e.g. Elden Ring"
-                  className="w-full px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                />
-              </div>
-            </div>
+          {!igdbId ? (
+            <GamePicker onSelect={selectGame} />
           ) : (
             <div className="flex items-center gap-3 text-sm text-zinc-500">
               {gameCoverUrl && (
                 <img src={gameCoverUrl} className="w-8 h-10 object-cover rounded" alt={gameTitle} />
               )}
               <span>Guide for <span className="text-[#B68EDA]">{gameTitle}</span></span>
+              {canChangeGame && (
+                <button
+                  type="button"
+                  onClick={() => setIgdbId('')}
+                  className="text-xs text-zinc-500 hover:text-[#B68EDA] underline transition-colors"
+                >
+                  Change
+                </button>
+              )}
             </div>
           )}
         </div>

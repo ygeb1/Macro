@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getGames } from '../../api'
 import Header from '../../components/header/header'
+import SearchIcon from '../../components/header/SearchIcon'
 
 function Search({ user, sqlUser }) {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -55,18 +56,19 @@ function Search({ user, sqlUser }) {
 
   return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
-      <Header user={user} sqlUser={sqlUser}/>
+      <Header user={user} sqlUser={sqlUser} hideSearch />
       <div className="max-w-4xl mx-auto px-6 py-10">
 
         {/* Search input */}
-        <div className="relative mb-8">
+        <div className="relative mb-8 text-[#B68EDA]">
+          <SearchIcon className="absolute left-5 top-1/2 -translate-y-1/2 w-6 h-6 pointer-events-none" />
           <input
             type="text"
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="Search games..."
             autoFocus
-            className="w-full px-5 py-4 text-lg bg-[#160f20] border-2 border-purple-900/40 rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors"
+            className="w-full pl-14 pr-32 py-4 text-lg bg-linear-to-br from-[#1f152e] to-[#160f20] border border-purple-900/40 rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors"
           />
           {loading && (
             <div className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 text-sm">

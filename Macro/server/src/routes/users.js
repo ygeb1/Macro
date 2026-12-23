@@ -5,6 +5,7 @@ import { logActivity } from "./feed.js";
 
 
 const router = express.Router();
+const TOP_GENRES = 6; // points on the profile genre graph
 
 // POST /users/register
 router.post("/register", requireAuth, async (req, res) => {
@@ -126,6 +127,44 @@ router.get("/:id/catalog", async (req, res) => {
         ORDER BY added_at DESC
       `);
     res.json(result.recordset);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /users/:id/genres
+// The user's most played genres by number of games
+router.get("/:id/genres", async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { recordset } = await pool.request()
+      .input("userId", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SELECT DISTINCT igdb_id FROM catalog_entries
+        WHERE user_id = @userId AND status <> 'want_to_play'
+      `);
+    if (recordset.length === 0) return res.json([]);
+
+    const { resources: games } = await gamesContainer.items
+      .query({
+        query: `SELECT c.genres FROM c WHERE c.igdb_id IN (${recordset.map((_, i) => `@id${i}`).join(",")})`,
+        parameters: recordset.map((row, i) => ({ name: `@id${i}`, value: row.igdb_id })),
+      })
+      .fetchAll();
+
+    const counts = new Map();
+    for (const game of games) {
+      for (const { name } of game.genres || []) {
+        counts.set(name, (counts.get(name) || 0) + 1);
+      }
+    }
+
+    res.json(
+      [...counts]
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .slice(0, TOP_GENRES)
+    );
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

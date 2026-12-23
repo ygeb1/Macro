@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { useParams, useSearchParams, Link } from 'react-router-dom'
 import {
   getGame,
   getGameReviews,
@@ -19,6 +19,7 @@ import {
   getGameGuides
 } from '../../api'
 import Header from '../../components/header/header'
+import RatingPicker from '../../components/RatingPicker'
 
 // Constants 
 const CATALOG_STATUSES = [
@@ -35,7 +36,8 @@ const STATUS_CODES = {
   4: 'Early Access',
   5: 'Offline',
   6: 'Cancelled',
-  8: 'Rumoured',
+  7: 'Rumoured',
+  8: 'Delisted',
 }
 
 const CATEGORY_CODES = {
@@ -51,6 +53,9 @@ const CATEGORY_CODES = {
   9: 'Remaster',
   10: 'Expanded Game',
   11: 'Port',
+  12: 'Fork',
+  13: 'Add-on',
+  14: 'Update',
 }
 
 function formatDate(timestamp) {
@@ -82,21 +87,47 @@ function TagButton({ label, following, onClick, variant = 'purple' }) {
   )
 }
 
-// Review card 
-function ReviewCard({ review, currentUserId, onLike }) {
+// Review card, highlighted when opened from the feed
+function ReviewCard({ review, currentUserId, onLike, linked, linkedReplyId }) {
   const [showReplies, setShowReplies] = useState(false)
   const [replies, setReplies] = useState([])
   const [replyBody, setReplyBody] = useState('')
   const [submittingReply, setSubmittingReply] = useState(false)
-  const [liked, setLiked] = useState(false)
+  const [liked, setLiked] = useState(Boolean(review.liked_by_me))
+  const [submittingLike, setSubmittingLike] = useState(false)
   const [likeCount, setLikeCount] = useState(review.like_count || 0)
+  const cardRef = useRef(null)
+  const linkedReplyRef = useRef(null)
 
+  useEffect(() => {
+    if (!linked) return
+    cardRef.current.scrollIntoView()
+    if (!linkedReplyId) return
 
+    let ignore = false
+    getReviewReplies(review.id)
+      .then(data => {
+        if (ignore) return
+        setReplies(data)
+        setShowReplies(true)
+      })
+      .catch(console.error)
+    return () => { ignore = true }
+  }, [linked, linkedReplyId, review.id])
+
+  // Scroll to the linked reply
+  const linkedReplyShown = showReplies && replies.some(r => r.id === linkedReplyId)
+  useEffect(() => {
+    if (linkedReplyShown) linkedReplyRef.current.scrollIntoView({ block: 'center' })
+  }, [linkedReplyShown])
 
   async function handleLike() {
     if (!currentUserId) return
+    setSubmittingLike(true)
     const result = await onLike(review.id)
-    if (result?.liked) {
+    setSubmittingLike(false)
+    if (!result) return // request failed
+    if (result.liked) {
       setLiked(true)
       setLikeCount(prev => prev + 1)
     } else {
@@ -128,7 +159,10 @@ function ReviewCard({ review, currentUserId, onLike }) {
   }
 
   return (
-    <div className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30">
+    <div
+      ref={cardRef}
+      className={`scroll-mt-6 bg-[#1a1025] rounded-xl p-5 border ${linked ? 'border-purple-500' : 'border-purple-900/30'}`}
+    >
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-3">
           {review.avatar_url ? (
@@ -171,12 +205,14 @@ function ReviewCard({ review, currentUserId, onLike }) {
       <div className="flex items-center gap-4">
         <button
           onClick={handleLike}
+          disabled={submittingLike}
+          aria-pressed={liked}
           className={`text-xs transition-colors ${
             liked ? 'text-purple-400' : 'text-zinc-500 hover:text-purple-400'
           }`}
         >
-          ♥ {likeCount > 0 ? likeCount : ''} Like
-      </button>
+          ♥ {likeCount > 0 ? likeCount : ''} {liked ? 'Liked' : 'Like'}
+        </button>
         <button
           onClick={loadReplies}
           className="text-zinc-500 hover:text-purple-400 text-xs transition-colors"
@@ -188,7 +224,11 @@ function ReviewCard({ review, currentUserId, onLike }) {
       {showReplies && (
         <div className="mt-4 pl-4 border-l border-purple-900/40 space-y-3">
           {replies.map(reply => (
-            <div key={reply.id} className="text-sm">
+            <div
+              key={reply.id}
+              ref={reply.id === linkedReplyId ? linkedReplyRef : undefined}
+              className={`text-sm ${reply.id === linkedReplyId ? 'bg-purple-500/15 rounded-lg px-3 py-2' : ''}`}
+            >
               <span className="text-[#B68EDA] font-medium">
                 {reply.display_name || reply.username}
               </span>
@@ -221,6 +261,7 @@ function ReviewCard({ review, currentUserId, onLike }) {
 // Main game page 
 function Game({ user, sqlUser }) {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
 
   // Core data
   const [game, setGame] = useState(null)
@@ -338,15 +379,15 @@ function Game({ user, sqlUser }) {
   async function handleReviewSubmit(e) {
     e.preventDefault()
     setReviewError('')
-    if (!reviewRating || reviewRating < 1 || reviewRating > 10) {
-      setReviewError('Rating must be between 1 and 10')
+    if (!reviewRating) {
+      setReviewError('Please choose a rating')
       return
     }
     setSubmittingReview(true)
     try {
       await postReview(
         id,
-        parseInt(reviewRating),
+        reviewRating,
         reviewBody,
         game.title,
         game.cover_url
@@ -446,7 +487,7 @@ function Game({ user, sqlUser }) {
             style={{ backgroundImage: `url(${game.screenshots[0]})` }}
           />
         )}
-        <div className="relative z-10 max-w-6xl mx-auto px-6 py-10 flex gap-8">
+        <div className="relative z-10 max-w-6xl mx-auto px-6 py-10 flex flex-col md:flex-row gap-6 md:gap-8">
 
           {/* Cover */}
           <div className="shrink-0">
@@ -609,10 +650,10 @@ function Game({ user, sqlUser }) {
       </div>
 
       {/* Main content */}
-      <div className="max-w-6xl mx-auto px-6 py-8 grid grid-cols-3 gap-8">
+      <div className="max-w-6xl mx-auto px-6 py-8 grid grid-cols-1 md:grid-cols-3 gap-8">
 
-        {/* Left column */}
-        <div className="col-span-1 space-y-6">
+        {/* Left column. Similar games come last on phones */}
+        <div className="contents md:block md:space-y-6">
 
           {/* Summary */}
           {game.summary && (
@@ -729,7 +770,7 @@ function Game({ user, sqlUser }) {
 
           {/* Similar games */}
           {game.similar_games?.length > 0 && (
-            <div>
+            <div className="order-last md:order-none">
               <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
                 Similar Games
               </h3>
@@ -756,7 +797,7 @@ function Game({ user, sqlUser }) {
         </div>
 
         {/* Right column */}
-        <div className="col-span-2 space-y-8">
+        <div className="md:col-span-2 space-y-8">
 
           {/* Screenshots */}
           {game.screenshots?.length > 0 && (
@@ -767,7 +808,7 @@ function Game({ user, sqlUser }) {
               <img
                 src={game.screenshots[activeScreenshot]}
                 alt="Screenshot"
-                className="w-full rounded-xl mb-2"
+                className="w-full aspect-[auto_16/9] rounded-xl mb-2"
               />
               {/* p-0.5 leaves room for the 2px selection ring*/}
               <div className="flex gap-2 overflow-x-auto -mx-0.5 p-0.5 pb-2 [scrollbar-width:thin] [scrollbar-color:#3f3f46_transparent]">
@@ -795,19 +836,7 @@ function Game({ user, sqlUser }) {
                 Write a Review
               </h3>
               <form onSubmit={handleReviewSubmit} className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <label className="text-sm text-zinc-400 shrink-0">
-                    Rating (1-10)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    value={reviewRating}
-                    onChange={e => setReviewRating(e.target.value)}
-                    className="w-20 px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                  />
-                </div>
+                <RatingPicker value={reviewRating} onChange={setReviewRating} />
                 <textarea
                   value={reviewBody}
                   onChange={e => setReviewBody(e.target.value)}
@@ -846,6 +875,8 @@ function Game({ user, sqlUser }) {
                     review={review}
                     currentUserId={currentUser?.id}
                     onLike={handleLikeReview}
+                    linked={review.id === searchParams.get('review')}
+                    linkedReplyId={review.id === searchParams.get('review') ? searchParams.get('reply') : null}
                   />
                 ))}
               </div>
@@ -855,7 +886,7 @@ function Game({ user, sqlUser }) {
       </div>
       {/* Guides */}
       {guides.length > 0 && (
-        <div>
+        <div className="max-w-6xl mx-auto px-6 pb-8">
           <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
             Guides ({guides.length})
           </h3>

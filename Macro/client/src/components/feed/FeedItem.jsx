@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import PlaylistCard from '../PlaylistCard'
+import ReviewThread from './ReviewThread'
 
 function FeedItem({ item }) {
   const {
@@ -34,8 +34,8 @@ function FeedItem({ item }) {
     switch (type) {
       case 'review': return 'reviewed'
       case 'catalog_add': return 'added to their catalog'
-      case 'like': return 'liked a review of'
-      case 'reply': return 'replied to a review of'
+      case 'like': return gameTitle ? 'liked a review of' : 'liked a review'
+      case 'reply': return gameTitle ? 'replied to a review of' : 'replied to a review'
       case 'guide_publish': return 'published a guide for'
       case 'playlist_create': return 'created a playlist'
       default: return 'did something with'
@@ -141,6 +141,9 @@ function FeedItem({ item }) {
           )}
         </div>
       )}
+
+      {/* The review that was liked or replied to */}
+      {(type === 'like' || type === 'reply') && <ReviewThread item={item} />}
 
       {/* Catalog add */}
       {type === 'catalog_add' && gameTitle && (

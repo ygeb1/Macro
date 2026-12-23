@@ -1,6 +1,6 @@
 import express from "express";
 import sql from "mssql";
-import { getPool, requireAuth, gamesContainer } from "../index.js";
+import { getPool, requireAuth, optionalAuth, gamesContainer } from "../index.js";
 import { logActivity } from "./feed.js";
 import { CosmosClient } from "@azure/cosmos";
 
@@ -41,7 +41,10 @@ router.get("/", async (req, res) => {
       .input("offset", sql.Int, offset);
 
     if (search) {
-      query += ` AND (g.title LIKE @search OR g.summary LIKE @search)`;
+      query += ` AND (
+        g.title COLLATE Latin1_General_CI_AI LIKE @search
+        OR g.summary COLLATE Latin1_General_CI_AI LIKE @search
+      )`;
       request.input("search", sql.NVarChar, `%${search}%`);
     }
     if (igdbId) {
@@ -83,19 +86,27 @@ router.get("/mine", requireAuth, async (req, res) => {
   }
 });
 
-// GET /guides/:id 
-router.get("/:id", async (req, res) => {
+// GET /guides/:id
+// Only the author can see unpublished guides
+router.get("/:id", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
         SELECT g.*, u.username, u.display_name, u.avatar_url,
           CAST((SELECT COUNT(*) FROM guide_likes WHERE guide_id = g.id) AS INT) as like_count,
-          CAST((SELECT COUNT(*) FROM guide_comments WHERE guide_id = g.id) AS INT) as comment_count
+          CAST((SELECT COUNT(*) FROM guide_comments WHERE guide_id = g.id) AS INT) as comment_count,
+          CAST(CASE WHEN EXISTS (
+            SELECT 1 FROM guide_likes l
+            JOIN users me ON l.user_id = me.id
+            WHERE l.guide_id = g.id AND me.firebase_uid = @firebaseUid
+          ) THEN 1 ELSE 0 END AS BIT) as liked_by_me
         FROM guides g
         JOIN users u ON g.author_id = u.id
         WHERE g.id = @id
+        AND (g.visibility = 'public' OR u.firebase_uid = @firebaseUid)
       `);
 
     if (!result.recordset[0]) {
@@ -103,14 +114,6 @@ router.get("/:id", async (req, res) => {
     }
 
     const guide = result.recordset[0];
-
-    // only author can see drafts
-    if (guide.visibility === 'draft') {
-      const authHeader = req.headers.authorization;
-      if (!authHeader?.startsWith("Bearer ")) {
-        return res.status(403).json({ error: "This guide is a draft" });
-      }
-    }
 
     // get content from cosmos
     try {
@@ -327,16 +330,20 @@ router.delete("/:id/like", requireAuth, async (req, res) => {
 });
 
 // GET /guides/:id/comments 
-router.get("/:id/comments", async (req, res) => {
+router.get("/:id/comments", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("guideId", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
         SELECT gc.*, u.username, u.display_name, u.avatar_url
         FROM guide_comments gc
         JOIN users u ON gc.user_id = u.id
+        JOIN guides g ON gc.guide_id = g.id
+        JOIN users author ON g.author_id = author.id
         WHERE gc.guide_id = @guideId
+        AND (g.visibility = 'public' OR author.firebase_uid = @firebaseUid)
         ORDER BY gc.created_at ASC
       `);
     res.json(result.recordset);

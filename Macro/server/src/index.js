@@ -24,9 +24,7 @@ export const gamesContainer = cosmosClient
   .container("games");
 
 //  SQL DB
-// Serverless Azure SQL auto-pauses when idle and takes up to about a minute to
-// resume. Until then connections fail with a transient error, so getPool
-// retries for a while instead of failing the request.
+// Azure SQL takes up to a minute to resume after idling
 const SQL_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000];
 const SQL_IDLE_CHECK_MS = 15 * 60 * 1000; // re-check the database after this long unused
 const SQL_TRANSIENT_CODES = ["ETIMEOUT", "ESOCKET", "ECONNRESET", "ECONNCLOSED"];
@@ -35,7 +33,6 @@ let sqlPool = null;
 let sqlLastUsed = 0;
 let sqlWaking = null;
 
-// tedious marks "database is resuming" style errors (40613 etc.) as transient
 function isTransientSqlError(err) {
   const original = err?.originalError;
   const inner = original?.errors?.[0] ?? original;
@@ -68,8 +65,7 @@ async function wakeSql() {
 }
 
 export async function getPool() {
-  // first use, or unused long enough that the database may have paused:
-  // make sure it's awake. Concurrent callers share one wake-up.
+
   if (!sqlPool || Date.now() - sqlLastUsed > SQL_IDLE_CHECK_MS) {
     sqlWaking ??= wakeSql().finally(() => { sqlWaking = null; });
     await sqlWaking;
@@ -92,6 +88,19 @@ export async function requireAuth(req, res, next) {
   } catch {
     return res.status(401).json({ error: "Invalid token" });
   }
+}
+
+// Sets req.user when there's a valid token
+export async function optionalAuth(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    try {
+      req.user = await admin.auth().verifyIdToken(authHeader.split("Bearer ")[1]);
+    } catch {
+      // treat as signed out
+    }
+  }
+  next();
 }
 
 // App 
@@ -117,8 +126,7 @@ app.use(cors({
 
 app.get("/health", (req, res) => res.json({ ok: true }));
 
-// Warm-up: the client calls this when the site loads, so SQL starts resuming
-// while the visitor is still on the first page
+
 app.get("/warmup", async (req, res) => {
   try {
     await getPool();
@@ -140,6 +148,8 @@ import feedRouter from "./routes/feed.js";
 import followsRouter from "./routes/follows.js";
 import guidesRouter from "./routes/guides.js";
 import uploadRouter from "./routes/upload.js";
+import { keepNicknamesFresh } from "./gameSearch.js";
+import { keepCatalogFresh } from "./catalogUpdate.js";
  
 
 app.use("/guides", guidesRouter);
@@ -153,6 +163,9 @@ app.use("/playlists", playlistsRouter);
 app.use("/feed", feedRouter);
 app.use("/follows", followsRouter);
 app.use("/upload", uploadRouter);
+
+keepNicknamesFresh();
+keepCatalogFresh(gamesContainer);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

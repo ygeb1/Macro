@@ -225,6 +225,7 @@ function GuidePage({ user, sqlUser }) {
   const [guide, setGuide] = useState(null)
   const [comments, setComments] = useState([])
   const [liked, setLiked] = useState(false)
+  const [submittingLike, setSubmittingLike] = useState(false)
   const [commentBody, setCommentBody] = useState('')
   const [submittingComment, setSubmittingComment] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -251,6 +252,7 @@ function GuidePage({ user, sqlUser }) {
       }
 
       setGuide(guideData)
+      setLiked(Boolean(guideData?.liked_by_me))
       setComments(commentsData)
       
     } catch (err) {
@@ -268,6 +270,7 @@ function GuidePage({ user, sqlUser }) {
 
 
     if (!user) return
+    setSubmittingLike(true)
     try {
       let currentCount = Array.isArray(guide.like_count) ? Number(guide.like_count[0]) : Number(guide.like_count);
       console.log('Type:', typeof guide.like_count, 'Value:', guide.like_count);
@@ -290,6 +293,8 @@ function GuidePage({ user, sqlUser }) {
     }
     } catch (err) {
       console.error(err)
+    } finally {
+      setSubmittingLike(false)
     }
   }
 
@@ -319,7 +324,11 @@ function GuidePage({ user, sqlUser }) {
     </div>
   )
 
-  if (!guide) return null
+  if (!guide) return (
+    <div className="flex justify-center items-center min-h-screen text-zinc-500">
+      Guide not found
+    </div>
+  )
 
   const topLevelComments = comments.filter(c => !c.parent_comment_id)
 
@@ -434,6 +443,8 @@ function GuidePage({ user, sqlUser }) {
           <div className="flex items-center gap-4 py-6 border-t border-purple-900/30 mt-8">
             <button
               onClick={handleLike}
+              disabled={submittingLike}
+              aria-pressed={liked}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg border transition-colors text-sm ${
                 liked
                   ? 'bg-purple-900/30 border-purple-500 text-purple-300'

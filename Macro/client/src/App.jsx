@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { BrowserRouter, Routes, Route, Link, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Link, Navigate } from 'react-router-dom';
 import Header from './components/header/header.jsx'
 import Module from './components/module/module.jsx'
 import Radio from './components/radio/radio.jsx'
@@ -15,6 +15,7 @@ import GuidePage from './pages/guide/GuidePage.jsx'
 import PlaylistPage from './pages/playlist/PlaylistPage.jsx'
 import PlaylistEditPage from './pages/playlist/PlaylistEditPage.jsx'
 import CompleteProfile from './pages/login/CompleteProfile.jsx'
+import Loader from './components/loader/Loader.jsx'
 import { onAuthChange, takePendingProfile } from './auth'
 import { getMe, registerUser } from './api'
 import './App.css'
@@ -71,11 +72,7 @@ function App() {
 
 
     if (loading) {
-        return (
-          <div className="flex justify-center items-center min-h-screen text-white">
-            Loading...
-          </div>
-        )
+        return <Loader fullScreen />
       }
 
     if (user && profileMissing) {
@@ -86,7 +83,6 @@ function App() {
 
     
     <div>
-      <BrowserRouter>
         <Routes>
           <Route path="/users/:id" element={<UserProfile user={user} sqlUser={sqlUser} />} />
 
@@ -138,9 +134,15 @@ function App() {
           }/>
 
         </Routes>
-      </BrowserRouter>
     </div>
   )
 }
 
-export default App
+// Leaving a page can only be blocked with this kind of router
+const router = createBrowserRouter([{ path: '*', element: <App /> }])
+
+function Root() {
+  return <RouterProvider router={router} />
+}
+
+export default Root

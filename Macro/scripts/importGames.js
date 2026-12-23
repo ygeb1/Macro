@@ -1,184 +1,69 @@
-require("dotenv").config();
-const { CosmosClient } = require("@azure/cosmos");
-const axios = require("axios");
+import { fileURLToPath } from "url";
+import dotenv from "dotenv";
+import { CosmosClient } from "@azure/cosmos";
+import { getCatalogPage, saveGames } from "../server/src/catalog.js";
 
-const DB_NAME = "gamedb";
-const CONTAINER_NAME = "games";
-const BATCH_SIZE = 500;
-const TOTAL_GAMES = 350000; 
-const RATE_LIMIT_DELAY_MS = 250;
+// Usage: node importGames.js [--after=<id>] [--limit=<games>]
+dotenv.config({ path: fileURLToPath(new URL("../server/.env", import.meta.url)) });
 
-const WEBSITE_CATEGORIES = {
-  1: "official",
-  13: "steam",
-  16: "epic",
-  17: "gog",
-};
+// The first import missed games after this id
+const FIRST_MISSING_ID = 376000;
+const GAMES_TO_IMPORT = `id > ${FIRST_MISSING_ID} | total_rating_count >= 1 | hypes >= 1`;
 
-const cosmosClient = new CosmosClient({
-  endpoint: process.env.COSMOS_ENDPOINT,
-  key: process.env.COSMOS_KEY,
-});
+const MAX_RU_PER_SECOND = 2000;
+const PAGE_ATTEMPTS = 5;
+const RETRY_DELAY_MS = 2000;
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function getOption(name, fallback) {
+  const option = process.argv.find(arg => arg.startsWith(`--${name}=`));
+  if (!option) return fallback;
+  const value = Number(option.split("=")[1]);
+  if (!Number.isInteger(value) || value < 0) throw new Error(`--${name} must be a whole number`);
+  return value;
 }
 
-async function fetchGames(token, offset) {
-  const response = await axios.post(
-    "https://api.igdb.com/v4/games",
-    `fields
-      id,
-      name,
-      summary,
-      storyline,
-      status,
-      category,
-      first_release_date,
-      rating,
-      rating_count,
-      total_rating,
-      total_rating_count,
-      cover.url,
-      screenshots.url,
-      genres.id, genres.name,
-      themes.id, themes.name,
-      game_modes.id, game_modes.name,
-      platforms.id, platforms.name,
-      involved_companies.developer,
-      involved_companies.publisher,
-      involved_companies.company.id,
-      involved_companies.company.name,
-      collection.id, collection.name,
-      franchise.id, franchise.name,
-      similar_games.id,
-      similar_games.name,
-      similar_games.cover.url,
-      websites.url,
-      websites.category,
-      keywords.id, keywords.name;
-      limit ${BATCH_SIZE};
-      offset ${offset};
-      sort id asc;`,
-    {
-      headers: {
-        "Client-ID": process.env.IGDB_CLIENT_ID,
-        "Authorization": `Bearer ${process.env.IGDB_ACCESS_TOKEN}`,
-        "Content-Type": "text/plain",
-      },
+async function getPage(afterId, limit) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await getCatalogPage(GAMES_TO_IMPORT, afterId, limit);
+    } catch (err) {
+      if (attempt === PAGE_ATTEMPTS) throw err;
+      console.warn(`IGDB request failed, retrying (${err.message})`);
+      await sleep(RETRY_DELAY_MS * attempt);
     }
-  );
-  return response.data;
-}
-
-function formatImageUrl(url, size) {
-  if (!url) return null;
-  return `https:${url.replace("t_thumb", size)}`;
-}
-
-function mapGameDocument(game) {
-  return {
-    id: String(game.id),
-    igdb_id: String(game.id),
-    title: game.name,
-    summary: game.summary || null,
-    storyline: game.storyline || null,
-    status: game.status ?? null,
-    category: game.category ?? null,
-    release_date: game.first_release_date || null,
-    rating: game.rating || null,
-    rating_count: game.rating_count || null,
-    total_rating: game.total_rating || null,
-    total_rating_count: game.total_rating_count || null,
-    cover_url: formatImageUrl(game.cover?.url, "t_cover_big"),
-    screenshots: game.screenshots?.map(s =>
-      formatImageUrl(s.url, "t_screenshot_big")
-    ).filter(Boolean) || [],
-    genres: game.genres?.map(g => ({
-      id: String(g.id),
-      name: g.name,
-    })) || [],
-    themes: game.themes?.map(t => ({
-      id: String(t.id),
-      name: t.name,
-    })) || [],
-    game_modes: game.game_modes?.map(m => ({
-      id: String(m.id),
-      name: m.name,
-    })) || [],
-    platforms: game.platforms?.map(p => ({
-      id: String(p.id),
-      name: p.name,
-    })) || [],
-    developers: game.involved_companies
-      ?.filter(c => c.developer)
-      .map(c => ({
-        id: String(c.company.id),
-        name: c.company.name,
-      })) || [],
-    publishers: game.involved_companies
-      ?.filter(c => c.publisher)
-      .map(c => ({
-        id: String(c.company.id),
-        name: c.company.name,
-      })) || [],
-    keywords: game.keywords?.map(k => ({ id: String(k.id), name: k.name })) || [],
-    franchise: game.franchise ? { id: String(game.franchise.id), name: game.franchise.name } : null,
-    collection: game.collection ? { id: String(game.collection.id), name: game.collection.name } : null,
-    similar_games: game.similar_games?.map(g => ({
-      id: String(g.id),
-      title: g.name,
-      cover_url: formatImageUrl(g.cover?.url, "t_cover_big"),
-    })) || [],
-    websites: game.websites
-      ?.filter(w => WEBSITE_CATEGORIES[w.category])
-      .map(w => ({
-        type: WEBSITE_CATEGORIES[w.category],
-        url: w.url,
-      })) || [],
-    igdb_updated_at: new Date().toISOString(),
-  };
+  }
 }
 
 async function importGames() {
-  console.log("Starting import...");
-  const token = process.env.IGDB_ACCESS_TOKEN;
+  let afterId = getOption("after", 0);
+  const limit = getOption("limit", Infinity);
+  const container = new CosmosClient({
+    endpoint: process.env.COSMOS_ENDPOINT,
+    key: process.env.COSMOS_KEY,
+  }).database("gamedb").container("games");
 
-  const container = cosmosClient
-    .database(DB_NAME)
-    .container(CONTAINER_NAME);
+  const total = { added: 0, updated: 0, ru: 0 };
+  const count = () => total.added + total.updated;
 
-  let offset = 0;
-  let totalImported = 0;
-
-  while (offset < TOTAL_GAMES) {
-    try {
-      const games = await fetchGames(token, offset);
-
-      if (games.length === 0) {
-        console.log("No more games returned. Import complete.");
-        break;
-      }
-
-      const upsertPromises = games.map(game =>
-        container.items.upsert(mapGameDocument(game))
-      );
-      await Promise.all(upsertPromises);
-
-      totalImported += games.length;
-      offset += BATCH_SIZE;
-
-      console.log(`Imported ${totalImported} games so far...`);
-      await sleep(RATE_LIMIT_DELAY_MS);
-
-    } catch (err) {
-      console.error(`Error at offset ${offset}:`, err.message);
-      console.log("Waiting 2 seconds before retrying...");
-      await sleep(2000);
+  try {
+    while (count() < limit) {
+      const games = await getPage(afterId, limit - count());
+      if (games.length === 0) break;
+      const saved = await saveGames(container, games, MAX_RU_PER_SECOND);
+      total.added += saved.added;
+      total.updated += saved.updated;
+      total.ru += saved.ru;
+      afterId = Number(games.at(-1).id);
+      console.log(`${count()} games saved, up to id ${afterId}`);
     }
+  } catch (err) {
+    console.error(`Stopped: ${err.message}\nContinue with --after=${afterId}`);
+    process.exitCode = 1;
   }
 
-  console.log(`\nDone! Total games imported: ${totalImported}`);
+  console.log(`Added ${total.added} and updated ${total.updated} games (${Math.round(total.ru)} RU)`);
 }
 
-importGames().catch(console.error);
+await importGames();

@@ -408,7 +408,8 @@ async function getTopRatedGames() {
       fields name, summary, total_rating, first_release_date, release_dates.date, release_dates.human,
         cover.url, screenshots.url, genres.name;
       where first_release_date >= ${from} & first_release_date <= ${now}
-        & total_rating_count >= ${TOP_RATED_MIN_RATINGS} & total_rating >= ${TOP_RATED_MIN_SCORE};
+        & total_rating_count >= ${TOP_RATED_MIN_RATINGS} & total_rating >= ${TOP_RATED_MIN_SCORE}
+        & version_parent = null;
       sort total_rating desc;
       limit 100;`);
 
@@ -461,8 +462,9 @@ function hypeScore(hypes) {
 
 const POPULARITY_WEIGHT = 0.4; // weight of popularity in trending score
 const POPULAR_LIMIT = 12;      // popular games ranked in trending
-const POPULARITY_TOP = 100;     // games per signal that can rank
-const POPULARITY_DEPTH = 200;   // games per signal to look up
+const POPULAR_MONTHS = 12;     // how recent a popular game must be
+const EARLY_STATUSES = [2, 3, 4]; // IGDB's alpha, beta and early access
+const POPULARITY_DEPTH = 500;  // games per signal to look up
 const POPULARITY_CACHE_MS = 60 * 60 * 1000;
 // weight of each IGDB PopScore signal
 const POPULARITY_SIGNALS = {
@@ -483,17 +485,16 @@ async function getPopularity() {
 
     const totals = {};
     signals.forEach(({ name, result }) => {
-      result?.forEach(({ game_id, value }, rank) => {
-        totals[game_id] ??= { score: 0, signals: 0, topSignals: 0 };
+      result?.forEach(({ game_id, value }) => {
+        totals[game_id] ??= { score: 0, signals: 0 };
         totals[game_id].score += (value / result[0].value) * 100 * POPULARITY_SIGNALS[name];
         totals[game_id].signals += 1;
-        if (rank < POPULARITY_TOP) totals[game_id].topSignals += 1;
       });
     });
     const value = Object.fromEntries(
       Object.entries(totals)
         .filter(([, t]) => t.signals >= 2)
-        .map(([id, t]) => [id, { score: t.score, isTop: t.topSignals >= 2 }])
+        .map(([id, t]) => [id, t.score])
     );
     popularityCache = { expiresAt: Date.now() + POPULARITY_CACHE_MS, value };
   } catch (err) {
@@ -513,7 +514,7 @@ async function getLiveDetails(igdbIds) {
   if (liveCache.key === key && Date.now() < liveCache.expiresAt) return liveCache.value;
 
   const now = Math.floor(Date.now() / 1000);
-  const fields = "fields hypes, total_rating, first_release_date, release_dates.date, release_dates.human;";
+  const fields = "fields hypes, total_rating, game_status, version_parent, first_release_date, release_dates.date, release_dates.human;";
   try {
     const [known, upcoming] = await Promise.all([
       ids.length > 0
@@ -528,6 +529,8 @@ async function getLiveDetails(igdbIds) {
         //stops counting hype once a game is out
         hypes: released ? 0 : g.hypes || 0,
         total_rating: g.total_rating,
+        is_early: EARLY_STATUSES.includes(g.game_status),
+        is_edition: Boolean(g.version_parent),
         release_date: g.first_release_date,
         release_label: releaseLabel(g),
       };
@@ -616,14 +619,14 @@ router.get("/trending", requireAuth, async (req, res) => {
       scoreMap[r.igdb_id] = r.macro_score;
     });
 
-    // calculate trending score
-    const ranked = games.map(game => {
+    // calculate trending score, without special editions
+    const ranked = games.filter(game => !liveMap[game.igdb_id]?.is_edition).map(game => {
       const macroScore = scoreMap[game.igdb_id] || 0;
       const live = liveMap[game.igdb_id];
       const totalRating = live?.total_rating || game.total_rating;
       const igdbScore = totalRating || 50;
       const hypes = live?.hypes || 0;
-      const popularityScore = popularity[game.igdb_id]?.score || 0;
+      const popularityScore = popularity[game.igdb_id] || 0;
 
       const isFollowed = followed.some(f =>
         (f.tag_type === 'genre' && game.genres?.some(g => g.id === f.tag_id)) ||
@@ -657,16 +660,15 @@ router.get("/trending", requireAuth, async (req, res) => {
       ? ranked.filter(g => g.release_date > now).slice(0, UPCOMING_LIMIT)
       : [];
 
-    // popular games that rank in trending
+    // popular games that are recent or still in early access
+    const since = new Date();
+    since.setMonth(since.getMonth() - POPULAR_MONTHS);
+    const popularSince = Math.floor(since.getTime() / 1000);
     const popular = released
-      .filter(g => popularity[g.igdb_id])
-      .sort((a, b) => popularity[b.igdb_id].score - popularity[a.igdb_id].score);
-    const topPopular = new Set(
-      popular
-        .filter(g => popularity[g.igdb_id].isTop)
-        .slice(0, POPULAR_LIMIT)
-        .map(g => g.igdb_id)
-    );
+      .filter(g => popularity[g.igdb_id] &&
+        (g.release_date >= popularSince || liveMap[g.igdb_id]?.is_early))
+      .sort((a, b) => popularity[b.igdb_id] - popularity[a.igdb_id]);
+    const topPopular = new Set(popular.slice(0, POPULAR_LIMIT).map(g => g.igdb_id));
     const isTrending = g => g.igdb_id in scoreMap || topPopular.has(g.igdb_id);
     const trending = released.filter(isTrending).slice(offset, offset + TRENDING_PAGE_SIZE);
 

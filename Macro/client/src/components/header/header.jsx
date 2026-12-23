@@ -3,6 +3,8 @@ import { heroImg, defaultProfile } from '../../assets/assets.js'
 import { useNavigate } from 'react-router-dom';
 import { logout } from '../../auth'
 import { Link } from 'react-router-dom';
+import HeaderSearch from './HeaderSearch'
+import SearchIcon from './SearchIcon'
 import {
   Menu,
   MenuHandler,
@@ -11,10 +13,13 @@ import {
   Button,
 } from "@material-tailwind/react";
 
-function Header({ radio, user, sqlUser}) {
+const BAR_STYLE = 'bg-linear-to-br from-[#1f152e]/40 to-[#8726B7]/1 border border-gray-300/10 rounded-xl'
+
+function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
   const nav = useNavigate();
 
   async function handleLogout() {
+    if (confirmLogout && !(await confirmLogout())) return
     await logout()
     nav('/login')
   }
@@ -26,18 +31,27 @@ function Header({ radio, user, sqlUser}) {
           <Button className="cursor-pointer p-0 lg:px-6 lg:py-3" onClick={() => nav('/dashboard')}><img className="w-28 min-[360px]:w-32 lg:w-43.75" src={heroImg} /></Button>
         </div>
 
-        <div className={`relative flex items-center justify-center gap-4 ${radio ? 'order-last w-full lg:order-none lg:w-auto' : ''}`}>
-          {radio}
-          <Link
-              to="/search"
-              className={`shrink-0 text-zinc-500 hover:text-[#B68EDA] transition-colors ${radio ? 'xl:absolute xl:left-[105%]' : ''}`}
-              title="Search games"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-          </Link>
-        </div>
+        {radio ? (
+          <div className="order-last w-full flex justify-center lg:order-none lg:w-auto">
+            <div className={`flex w-full max-w-160 lg:w-116 xl:w-176 ${BAR_STYLE}`}>
+              {radio}
+              {/* Phones only have room for the icon */}
+              <Link
+                to="/search"
+                aria-label="Search games"
+                className="sm:hidden flex items-center px-3.5 border-l border-gray-300/10 hover:text-white transition-colors"
+              >
+                <SearchIcon />
+              </Link>
+              <HeaderSearch className="hidden sm:flex shrink-0 w-44 lg:w-40 xl:w-64 border-l border-gray-300/10 rounded-r-xl" dropdownClassName="right-0 w-80" />
+            </div>
+          </div>
+        ) : hideSearch ? (
+          // Keeps the account menu on the right
+          <div className="hidden lg:block" />
+        ) : (
+          <HeaderSearch className={`flex order-last w-full md:order-none md:w-72 lg:w-96 xl:w-120 focus-within:border-purple-500 ${BAR_STYLE}`} />
+        )}
 
         <div className="flex items-center gap-3 lg:justify-self-end">
           <Menu>
@@ -48,7 +62,7 @@ function Header({ radio, user, sqlUser}) {
                 </span>
               </Button>
             </MenuHandler>
-            <MenuList className="text-[#B68EDA] p-3 w-40 bg-linear-to-br from-[#1f152e] to-[#160f20] border border-gray-300/10 shadow-black rounded-xl">
+            <MenuList className="z-30 text-[#B68EDA] p-3 w-40 bg-linear-to-br from-[#1f152e] to-[#160f20] border border-gray-300/10 shadow-black rounded-xl">
               <MenuItem className="py-3 hover:underline cursor-pointer" onClick={() => nav('/profile')}>Profile</MenuItem>
               <MenuItem className="py-3 hover:underline cursor-pointer" onClick={() => nav('/dashboard')}>Home</MenuItem>
               <MenuItem className="py-3 hover:underline cursor-pointer" onClick={handleLogout}>Logout</MenuItem>

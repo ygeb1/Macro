@@ -41,7 +41,10 @@ router.get("/", async (req, res) => {
       .input("offset", sql.Int, offset);
 
     if (search) {
-      query += ` AND (g.title LIKE @search OR g.summary LIKE @search)`;
+      query += ` AND (
+        g.title COLLATE Latin1_General_CI_AI LIKE @search
+        OR g.summary COLLATE Latin1_General_CI_AI LIKE @search
+      )`;
       request.input("search", sql.NVarChar, `%${search}%`);
     }
     if (igdbId) {

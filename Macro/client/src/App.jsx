@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { BrowserRouter, Routes, Route, Link, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Link, Navigate } from 'react-router-dom';
 import Header from './components/header/header.jsx'
 import Module from './components/module/module.jsx'
 import Radio from './components/radio/radio.jsx'
@@ -83,7 +83,6 @@ function App() {
 
     
     <div>
-      <BrowserRouter>
         <Routes>
           <Route path="/users/:id" element={<UserProfile user={user} sqlUser={sqlUser} />} />
 
@@ -135,9 +134,15 @@ function App() {
           }/>
 
         </Routes>
-      </BrowserRouter>
     </div>
   )
 }
 
-export default App
+// Leaving a page can only be blocked with this kind of router
+const router = createBrowserRouter([{ path: '*', element: <App /> }])
+
+function Root() {
+  return <RouterProvider router={router} />
+}
+
+export default Root

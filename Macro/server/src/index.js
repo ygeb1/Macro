@@ -148,6 +148,8 @@ import feedRouter from "./routes/feed.js";
 import followsRouter from "./routes/follows.js";
 import guidesRouter from "./routes/guides.js";
 import uploadRouter from "./routes/upload.js";
+import { keepNicknamesFresh } from "./gameSearch.js";
+import { keepCatalogFresh } from "./catalogUpdate.js";
  
 
 app.use("/guides", guidesRouter);
@@ -161,6 +163,9 @@ app.use("/playlists", playlistsRouter);
 app.use("/feed", feedRouter);
 app.use("/follows", followsRouter);
 app.use("/upload", uploadRouter);
+
+keepNicknamesFresh();
+keepCatalogFresh(gamesContainer);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

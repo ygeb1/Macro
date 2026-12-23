@@ -32,7 +32,7 @@ function apiError(status, message) {
 }
 
 // Games
-export const getGames = (search = "") => request(`/games?search=${search}`);
+export const getGames = (search = "") => request(`/games?search=${encodeURIComponent(search)}`);
 export const getGame = (id) => request(`/games/${id}`);
 export const getAnticipatedGames = () => request("/games/anticipated");
 export const getGameReviews = (igdbId) => request(`/games/${igdbId}/reviews`);

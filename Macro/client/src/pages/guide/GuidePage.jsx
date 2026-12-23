@@ -9,8 +9,6 @@ import {
   getGuideComments,
   postGuideComment,
 } from '../../api'
-//import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 
 // Block renderer 
 function Block({ block }) {

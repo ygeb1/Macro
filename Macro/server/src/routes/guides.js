@@ -2,7 +2,7 @@ import express from "express";
 import sql from "mssql";
 import { getPool, requireAuth, optionalAuth, gamesContainer } from "../index.js";
 import { canSee, requireVisible } from "../privacy.js";
-import { logActivity } from "./feed.js";
+import { getGameActivityFields, logActivity } from "./feed.js";
 import { CosmosClient } from "@azure/cosmos";
 
 const router = express.Router();
@@ -172,12 +172,7 @@ router.post("/", requireAuth, async (req, res) => {
 
     // log activity if publishing immediately
     if (visibility === 'public') {
-      await logActivity(pool, {
-        userId,
-        type: 'guide_publish',
-        igdbId,
-        guideId,
-      });
+      await logGuideActivity(pool, { userId, type: 'guide_publish', guideId });
     }
 
     res.status(201).json({ id: guideId });
@@ -185,6 +180,27 @@ router.post("/", requireAuth, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// Helper: log a publish, like or comment
+// The comment's id goes in the reply column
+async function logGuideActivity(pool, { userId, type, guideId, commentId }) {
+  try {
+    const { recordset } = await pool.request()
+      .input("guideId", sql.UniqueIdentifier, guideId)
+      .query("SELECT igdb_id FROM guides WHERE id = @guideId");
+    const igdbId = recordset[0].igdb_id;
+    await logActivity(pool, {
+      userId,
+      type,
+      igdbId,
+      guideId,
+      replyId: commentId,
+      ...await getGameActivityFields(igdbId),
+    });
+  } catch (err) {
+    console.error("Guide activity failed:", err.message);
+  }
+}
 
 // Helper: publishing again doesn't add another feed item
 async function wasLogged(pool, guideId) {
@@ -205,7 +221,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
     const existing = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .input("userId", sql.UniqueIdentifier, userId)
-      .query("SELECT id, visibility, igdb_id FROM guides WHERE id = @id AND author_id = @userId");
+      .query("SELECT id, visibility FROM guides WHERE id = @id AND author_id = @userId");
 
     if (!existing.recordset[0]) {
       return res.status(403).json({ error: "Not your guide" });
@@ -233,12 +249,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
 
     // log activity when publishing for the first time
     if (!wasPublished && isNowPublic && !(await wasLogged(pool, req.params.id))) {
-      await logActivity(pool, {
-        userId,
-        type: 'guide_publish',
-        igdbId: existing.recordset[0].igdb_id,
-        guideId: req.params.id,
-      });
+      await logGuideActivity(pool, { userId, type: 'guide_publish', guideId: req.params.id });
     }
 
     res.json({ message: "Guide updated" });
@@ -339,7 +350,7 @@ router.post("/:id/like", requireAuth, requireVisible("guide"), async (req, res) 
   try {
     const pool = await getPool();
     const userId = await getUserId(pool, req.user.uid);
-    await pool.request()
+    const result = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("guideId", sql.UniqueIdentifier, req.params.id)
       .query(`
@@ -349,6 +360,10 @@ router.post("/:id/like", requireAuth, requireVisible("guide"), async (req, res) 
           UPDATE guides SET like_count = like_count + 1 WHERE id = @guideId
         END
       `);
+    // Nothing changes when it was already liked
+    if (result.rowsAffected.length > 0) {
+      await logGuideActivity(pool, { userId, type: 'guide_like', guideId: req.params.id });
+    }
     res.status(201).json({ message: "Liked" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -368,6 +383,8 @@ router.delete("/:id/like", requireAuth, async (req, res) => {
         BEGIN
           DELETE FROM guide_likes WHERE user_id = @userId AND guide_id = @guideId
           UPDATE guides SET like_count = like_count - 1 WHERE id = @guideId
+          -- Remove the like from the feeds
+          DELETE FROM activity_log WHERE type = 'guide_like' AND user_id = @userId AND guide_id = @guideId
         END
       `);
     res.json({ message: "Unliked" });
@@ -426,7 +443,9 @@ router.post("/:id/comments", requireAuth, requireVisible("guide"), async (req, r
         OUTPUT INSERTED.id
         VALUES (@userId, @guideId, @parentCommentId, @body)
       `);
-    res.status(201).json({ id: result.recordset[0].id });
+    const commentId = result.recordset[0].id;
+    await logGuideActivity(pool, { userId, type: 'guide_comment', guideId: req.params.id, commentId });
+    res.status(201).json({ id: commentId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -475,6 +494,7 @@ router.delete("/comments/:id", requireAuth, async (req, res) => {
         SET parent_comment_id = (SELECT parent_comment_id FROM guide_comments WHERE id = @id)
         WHERE parent_comment_id = @id;
         DELETE FROM guide_comments WHERE id = @id;
+        DELETE FROM activity_log WHERE type = 'guide_comment' AND reply_id = @id;
         COMMIT;
       `);
     res.json({ message: "Comment deleted" });

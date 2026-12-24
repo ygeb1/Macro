@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  getFriendsFeed,
+  getForYouFeed,
   getFollowingFeed,
   getTrendingFeed,
 } from '../../api'
@@ -21,20 +21,28 @@ const CAROUSEL_TITLES = {
 }
 
 const EMPTY_LINKS = {
-  following: { to: '/profile?tab=following', label: 'Choose genres' },
-  friends: { to: '/search?tab=people', label: 'Find people' },
+  foryou: { to: '/profile?tab=following', label: 'Choose genres' },
+  following: { to: '/search?tab=people', label: 'Find people' },
 }
 
 const LOGIN_MESSAGES = {
-  following: 'to follow genres and platforms and build your own feed.',
-  friends: 'to follow people and see what your friends are playing.',
+  foryou: 'to follow genres and see posts about the games you like.',
+  following: 'to follow people and see what they are up to.',
+}
+
+// New activity can push an item already shown onto the next page
+function addNewItems(tab, shown, newItems) {
+  // For You has one card per review or guide
+  const keyOf = item => (tab === 'foryou' && (item.review_id || item.guide_id)) || item.id
+  const keys = new Set(shown.map(keyOf))
+  return [...shown, ...newItems.filter(item => !keys.has(keyOf(item)))]
 }
 
 function EmptyState({ tab }) {
   const messages = {
     home: "No trending activity yet, start reviewing games!",
-    following: "Follow some genres or platforms to see reviews and playlists here.",
-    friends: "Follow other users and they follow you back to see friend activity.",
+    foryou: "Nothing here yet. Follow more genres to see reviews, guides and playlists about them.",
+    following: "Nothing here yet. Follow people to see what they play, review and write.",
   }
   return (
     <div className="text-center py-16">
@@ -109,7 +117,7 @@ function Dashboard({ user, sqlUser}) {
     const isCurrent = () => requestId === requestIdRef.current
 
     const request =
-      tab === 'friends' ? getFriendsFeed(pageNum)
+      tab === 'foryou' ? getForYouFeed(pageNum)
       : tab === 'following' ? getFollowingFeed(pageNum)
       : getTrendingFeed(pageNum)
 
@@ -121,7 +129,7 @@ function Dashboard({ user, sqlUser}) {
           setHasMore(false)
         } else {
           const newItems = Array.isArray(data) ? data : []
-          setItems(prev => pageNum === 0 ? newItems : [...prev, ...newItems])
+          setItems(prev => pageNum === 0 ? newItems : addNewItems(tab, prev, newItems))
           setHasMore(newItems.length === 10)
         }
         setPage(pageNum)

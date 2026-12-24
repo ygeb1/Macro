@@ -507,7 +507,10 @@ router.delete("/me/catalog/:gameId", requireAuth, async (req, res) => {
       .input("igdbId", sql.NVarChar, req.params.gameId)
       .query(`
         DELETE FROM catalog_entries
-        WHERE user_id = @userId AND igdb_id = @igdbId
+        WHERE user_id = @userId AND igdb_id = @igdbId;
+        -- Remove the add from the feeds
+        DELETE FROM activity_log
+        WHERE type = 'catalog_add' AND user_id = @userId AND igdb_id = @igdbId;
       `);
     res.json({ message: "Removed from catalog" });
   } catch (err) {

@@ -645,9 +645,9 @@ function MyProfile({ onProfileUpdate }) {
             />
             {activeTab === 'following' && (
               <div className="pt-4 border-t border-purple-900/30">
-                <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">Your Feed</h3>
+                <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">For You</h3>
                 <p className="mt-1 mb-6 text-sm text-zinc-500">
-                  Your Feed shows posts about games that match these.
+                  For You shows reviews, guides and playlists about games that match these.
                 </p>
                 <FollowedTags />
               </div>

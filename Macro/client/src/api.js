@@ -57,11 +57,25 @@ export async function registerUser(username, displayName, token) {
 // Users
 export const getMe = () => request("/users/me");
 export const getUser = (id) => request(`/users/${id}`);
+export const findUsers = (search) => request(`/users?search=${encodeURIComponent(search)}`);
+export const getNotifications = () => request("/notifications");
+export const deleteAccount = () => request("/users/me", { method: "DELETE" });
+export const changeUsername = (username) =>
+  request("/users/me/username", {
+    method: "PATCH",
+    body: JSON.stringify({ username }),
+  });
+export const changePrivacy = (isPrivate) =>
+  request("/users/me/privacy", {
+    method: "PATCH",
+    body: JSON.stringify({ isPrivate }),
+  });
 export const updateMe = (data) =>
   request("/users/me", { method: "PATCH", body: JSON.stringify(data) });
 export const getUserCatalog = (id) => request(`/users/${id}/catalog`);
 export const getUserGenres = (id) => request(`/users/${id}/genres`);
 export const getUserReviews = (id) => request(`/users/${id}/reviews`);
+export const getUserFollows = (id) => request(`/users/${id}/follows`);
 export const addToCatalog = (igdbId, status, playHours, title, coverUrl) =>
   request("/users/me/catalog", {
     method: "POST",
@@ -80,25 +94,36 @@ export const addToCatalog = (igdbId, status, playHours, title, coverUrl) =>
 
 
 // Playlists
-export const getPlaylists = (userId) => request(`/playlists/user/${userId}`);
+// has_game is filled in for the given game
+export const getPlaylists = (userId, igdbId) =>
+  request(`/playlists/user/${userId}${igdbId ? `?igdbId=${igdbId}` : ""}`);
 export const createPlaylist = (title, description, visibility) =>
   request("/playlists", {
     method: "POST",
     body: JSON.stringify({ title, description, visibility }),
   });
 export const getPlaylist = (id) => request(`/playlists/${id}`);
-export const addGameToPlaylist = (playlistId, igdbId, position, title, coverUrl) =>
+export const addGameToPlaylist = (playlistId, igdbId, title, coverUrl) =>
   request(`/playlists/${playlistId}/games`, {
     method: "POST",
-    body: JSON.stringify({ igdbId, position, title, coverUrl }),
+    body: JSON.stringify({ igdbId, title, coverUrl }),
   });
 export const updatePlaylist = (id, title, description, visibility) =>
   request(`/playlists/${id}`, {
     method: "PATCH",
     body: JSON.stringify({ title, description, visibility }),
   });
+export const reorderPlaylist = (id, gameIds) =>
+  request(`/playlists/${id}/order`, {
+    method: "PATCH",
+    body: JSON.stringify({ gameIds }),
+  });
 export const deletePlaylist = (id) =>
   request(`/playlists/${id}`, { method: "DELETE" });
+export const likePlaylist = (id) =>
+  request(`/playlists/${id}/like`, { method: "POST" });
+export const unlikePlaylist = (id) =>
+  request(`/playlists/${id}/like`, { method: "DELETE" });
 export const removeGameFromPlaylist = (playlistId, gameId) =>
   request(`/playlists/${playlistId}/games/${gameId}`, { method: "DELETE" });
 
@@ -112,6 +137,8 @@ export const getReviewReplies = (reviewId) =>
   request(`/reviews/${reviewId}/replies`);
 export const likeReply = (id) =>
   request(`/replies/${id}/like`, { method: "POST" });
+export const updateReply = (id, body) =>
+  request(`/replies/${id}`, { method: "PATCH", body: JSON.stringify({ body }) });
 export const deleteReply = (id) =>
   request(`/replies/${id}`, { method: "DELETE" });
 
@@ -132,27 +159,6 @@ export const deleteReview = (id) =>
 export const likeReview = (id) =>
   request(`/reviews/${id}/like`, { method: "POST" });
 
-
-//export const getReviewReplies = (id) => request(`/reviews/${id}/replies`);
-/*
-export const postReply = (reviewId, body, parentReplyId = null) =>
-  request(`/reviews/${reviewId}/replies`, {
-    method: "POST",
-    body: JSON.stringify({ body, parentReplyId }),
-  });
-*/
-
-
-// Friends
-export const getFriends = () => request("/friends");
-export const sendFriendRequest = (userId) =>
-  request(`/friends/${userId}`, { method: "POST" });
-export const respondToFriendRequest = (friendshipId, status) =>
-  request(`/friends/${friendshipId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  });
-
 // Feed
 export const getFriendsFeed = (page = 0) => request(`/feed/friends?page=${page}`);
 export const getFollowingFeed = (page = 0) => request(`/feed/following?page=${page}`);
@@ -172,6 +178,13 @@ export const followUser = (id) =>
   request(`/follows/user/${id}`, { method: "POST" });
 export const unfollowUser = (id) =>
   request(`/follows/user/${id}`, { method: "DELETE" });
+export const removeFollower = (id) =>
+  request(`/follows/follower/${id}`, { method: "DELETE" });
+export const getFollowRequests = () => request("/follows/requests");
+export const acceptFollowRequest = (id) =>
+  request(`/follows/requests/${id}`, { method: "POST" });
+export const declineFollowRequest = (id) =>
+  request(`/follows/requests/${id}`, { method: "DELETE" });
 export const getFollowStatus = (userId) => request(`/follows/status/${userId}`);
 export const getFollows = () => request("/follows");
 
@@ -191,6 +204,8 @@ export const saveGuideContent = (id, chapters) =>
     method: "PATCH",
     body: JSON.stringify({ chapters }),
   });
+export const unpublishGuide = (id) =>
+  request(`/guides/${id}/unpublish`, { method: "POST" });
 export const deleteGuide = (id) =>
   request(`/guides/${id}`, { method: "DELETE" });
 export const likeGuide = (id) =>
@@ -225,7 +240,7 @@ export async function uploadImage(file, purpose = "review") {
     }),
   });  
 
-  await fetch(uploadUrl, {
+  const res = await fetch(uploadUrl, {
     method: "PUT",
     headers: {
       "x-ms-blob-type": "BlockBlob",
@@ -233,6 +248,7 @@ export async function uploadImage(file, purpose = "review") {
     },
     body: file,
   });
+  if (!res.ok) throw apiError(res.status, "The image could not be uploaded");
 
   return processedUrl;
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import {
   getFriendsFeed,
   getFollowingFeed,
@@ -9,6 +10,9 @@ import GameCarousel from '../../components/carousel/GameCarousel'
 import Header from '../../components/header/header'
 import Radio from '../../components/radio/radio'
 import Loader from '../../components/loader/Loader'
+import LoginPrompt from '../../components/LoginPrompt'
+import Welcome from './Welcome'
+import PlaylistCard from '../../components/PlaylistCard'
 
 const CAROUSEL_TITLES = {
   trending: 'Trending Games',
@@ -16,15 +20,33 @@ const CAROUSEL_TITLES = {
   top_rated: 'Top New Releases',
 }
 
+const EMPTY_LINKS = {
+  following: { to: '/profile?tab=following', label: 'Choose genres' },
+  friends: { to: '/search?tab=people', label: 'Find people' },
+}
+
+const LOGIN_MESSAGES = {
+  following: 'to follow genres and platforms and build your own feed.',
+  friends: 'to follow people and see what your friends are playing.',
+}
+
 function EmptyState({ tab }) {
   const messages = {
     home: "No trending activity yet, start reviewing games!",
-    following: "Follow some genres or platforms to see activity here.",
+    following: "Follow some genres or platforms to see reviews and playlists here.",
     friends: "Follow other users and they follow you back to see friend activity.",
   }
   return (
     <div className="text-center py-16">
       <p className="text-zinc-600">{messages[tab]}</p>
+      {EMPTY_LINKS[tab] && (
+        <Link
+          to={EMPTY_LINKS[tab].to}
+          className="inline-block mt-5 px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors"
+        >
+          {EMPTY_LINKS[tab].label}
+        </Link>
+      )}
     </div>
   )
 }
@@ -52,6 +74,20 @@ function CarouselSection({ title, games = [], activity = [] }) {
   )
 }
 
+function PopularPlaylists({ playlists = [] }) {
+  if (playlists.length === 0) return null
+  return (
+    <section className="sm:px-12">
+      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-500">Popular Playlists</h2>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        {playlists.map(playlist => (
+          <PlaylistCard key={playlist.id} playlist={playlist} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
 function Dashboard({ user, sqlUser}) {
   const [activeTab, setActiveTab] = useState('home')
   const [items, setItems] = useState([])
@@ -63,7 +99,8 @@ function Dashboard({ user, sqlUser}) {
   const bottomRef = useRef(null)
   const loadingRef = useRef(false)
   const requestIdRef = useRef(0)
-
+  const signedIn = Boolean(user)
+  const needsLogin = !signedIn && activeTab !== 'home'
 
   const fetchFeed = useCallback((tab, pageNum) => {
     if (loadingRef.current) return
@@ -116,15 +153,17 @@ function Dashboard({ user, sqlUser}) {
     setItems([])
     setHome(null)
     setPage(0)
-    setHasMore(true)
     setError(false)
-    setLoading(true)
+    // Only the home tab loads for signed-out visitors
+    const canLoad = signedIn || tab === 'home'
+    setHasMore(canLoad)
+    setLoading(canLoad)
     setActiveTab(tab)
   }
 
   useEffect(() => {
-    fetchFeed(activeTab, 0)
-  }, [activeTab, fetchFeed])
+    if (!needsLogin) fetchFeed(activeTab, 0)
+  }, [activeTab, fetchFeed, needsLogin])
 
   // Infinite scroll observer
   useEffect(() => {
@@ -149,6 +188,12 @@ function Dashboard({ user, sqlUser}) {
     <div className="min-h-screen bg-[#0e0a15]">
       <Header radio={<Radio activeTab={activeTab} onTabChange={handleTabChange} />} user={user} sqlUser={sqlUser}/>
 
+      {!signedIn && activeTab === 'home' && (
+        <div className="max-w-6xl mx-auto px-4 pt-6">
+          <Welcome />
+        </div>
+      )}
+
       {home && (
         <div className="max-w-6xl mx-auto px-4 pt-6 space-y-10 empty:hidden">
           <CarouselSection
@@ -161,6 +206,7 @@ function Dashboard({ user, sqlUser}) {
             games={home.upcoming}
             activity={home.upcomingActivity}
           />
+          <PopularPlaylists playlists={home.playlists} />
         </div>
       )}
 
@@ -168,7 +214,9 @@ function Dashboard({ user, sqlUser}) {
 
         {/* Feed items */}
         <div className="space-y-3">
-          {isEmpty && !loading && !error ? (
+          {needsLogin ? (
+            <LoginPrompt className="py-16 text-center">{LOGIN_MESSAGES[activeTab]}</LoginPrompt>
+          ) : isEmpty && !loading && !error ? (
             <EmptyState tab={activeTab} />
           ) : (
             items.map(item => (

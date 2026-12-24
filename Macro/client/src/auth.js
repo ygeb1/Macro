@@ -3,6 +3,11 @@ import {
     createUserWithEmailAndPassword,
     signInWithEmailAndPassword,
     signInWithPopup,
+    sendPasswordResetEmail,
+    reauthenticateWithCredential,
+    updatePassword,
+    verifyBeforeUpdateEmail,
+    EmailAuthProvider,
     GoogleAuthProvider,
     signOut,
     onAuthStateChanged,
@@ -33,6 +38,28 @@ export function takePendingProfile() {
 export async function login(email, password) {
   const result = await signInWithEmailAndPassword(auth, email, password);
   return result.user;
+}
+
+export function resetPassword(email) {
+  return sendPasswordResetEmail(auth, email);
+}
+
+// Account changes need a recent login
+export async function confirmPassword(password) {
+  const user = auth.currentUser;
+  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+  return user;
+}
+
+export async function changePassword(currentPassword, newPassword) {
+  const user = await confirmPassword(currentPassword);
+  await updatePassword(user, newPassword);
+}
+
+// The email changes once the link sent to the new address is opened
+export async function changeEmail(currentPassword, newEmail) {
+  const user = await confirmPassword(currentPassword);
+  await verifyBeforeUpdateEmail(user, newEmail);
 }
 
 export async function loginWithGoogle() {

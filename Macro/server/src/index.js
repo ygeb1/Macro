@@ -145,11 +145,11 @@ import usersRouter from "./routes/users.js";
 import reviewsRouter from "./routes/reviews.js";
 import repliesRouter from "./routes/replies.js";
 import playlistsRouter from "./routes/playlists.js";
-//import friendsRouter from "./routes/friends.js";
 import feedRouter from "./routes/feed.js";
 import followsRouter from "./routes/follows.js";
 import guidesRouter from "./routes/guides.js";
 import uploadRouter from "./routes/upload.js";
+import notificationsRouter from "./routes/notifications.js";
 import { keepNicknamesFresh } from "./gameSearch.js";
 import { keepCatalogFresh } from "./catalogUpdate.js";
  
@@ -161,10 +161,10 @@ app.use("/users", usersRouter);
 app.use("/reviews", reviewsRouter);
 app.use("/replies", repliesRouter);
 app.use("/playlists", playlistsRouter);
-//app.use("/friends", friendsRouter);
 app.use("/feed", feedRouter);
 app.use("/follows", followsRouter);
 app.use("/upload", uploadRouter);
+app.use("/notifications", notificationsRouter);
 
 keepNicknamesFresh();
 keepCatalogFresh(gamesContainer);

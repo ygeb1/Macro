@@ -9,11 +9,19 @@ import {
   followUser,
   unfollowUser,
   getFollowStatus,
+  getUserFollows,
   getGuides,
 } from '../../api'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
+import { useLogin } from '../../components/useLogin'
+import { useMessages } from '../../components/messagesContext'
+import CatalogCover from '../../components/CatalogCover'
+import ProfileReview from '../../components/ProfileReview'
+import NotFound from '../../components/NotFound'
+import LockIcon from '../../components/LockIcon'
 import GenreGraph from '../../components/genregraph/GenreGraph'
+import UserList from '../../components/UserList'
 
 
 const STATUS_LABELS = {
@@ -23,80 +31,91 @@ const STATUS_LABELS = {
   want_to_play: 'Want to Play',
 }
 
-function UserProfile({ user: currentUser }) {
+const EMPTY_PEOPLE = {
+  followers: 'No followers yet.',
+  following: 'Not following anyone yet.',
+}
+
+function UserProfile({ id, user: currentUser, sqlUser }) {
   const nav = useNavigate();
-  const { id } = useParams()
+  const { goToLogin } = useLogin()
+  const { confirm, showError } = useMessages()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
   const [guides, setGuides] = useState([])
+  const [follows, setFollows] = useState({ followers: [], following: [] })
   const [followStatus, setFollowStatus] = useState({
     is_following: false,
     follows_you: false,
     is_mutual: false,
+    is_requested: false,
   })
   const [activeTab, setActiveTab] = useState('catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [followLoading, setFollowLoading] = useState(false)
+  // Changing this loads the profile again
+  const [visit, setVisit] = useState(0)
 
-  const isOwnProfile = currentUser?.uid === profile?.firebase_uid
+  const isOwnProfile = sqlUser?.id === id.toUpperCase()
 
   useEffect(() => {
     async function load() {
       try {
-        const [profileData, catalogData, reviewsData, playlistsData, guidesData] =
+        const [profileData, status] = await Promise.all([
+          getUser(id),
+          currentUser && getFollowStatus(id),
+        ])
+        setProfile(profileData)
+        if (status) setFollowStatus(status)
+        if (!profileData.can_see) return
+
+        const [catalogData, reviewsData, playlistsData, guidesData, followsData] =
           await Promise.all([
-            getUser(id),
             getUserCatalog(id),
             getUserReviews(id),
             getPlaylists(id),
             getGuides({ userId: id }),
+            getUserFollows(id),
           ])
-        setProfile(profileData)
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
         setGuides(guidesData)
-
-        if (currentUser) {
-          try {
-            const status = await getFollowStatus(id)
-            setFollowStatus(status)
-          } catch {console.error();
-          }
-        }
+        setFollows(followsData)
       } catch (err) {
-        setError(err.message)
+        setError(err)
       } finally {
         setLoading(false)
       }
     }
     load()
-  }, [id, currentUser])
+  }, [id, currentUser, visit])
 
   async function handleFollowToggle() {
-    if (!currentUser || followLoading) return
+    if (!currentUser) return goToLogin()
+    if (followLoading) return
+    const { is_following, is_requested } = followStatus
+    if (is_following && profile.is_private && !(await confirm({
+      title: `Unfollow @${profile.username}?`,
+      text: 'This account is private. You need their approval to follow them again.',
+      button: 'Unfollow',
+    }))) return
     setFollowLoading(true)
     try {
-      if (followStatus.is_following) {
-        await unfollowUser(id)
-        setFollowStatus(prev => ({
-          ...prev,
-          is_following: false,
-          is_mutual: false,
-        }))
+      if (is_following || is_requested) await unfollowUser(id)
+      else await followUser(id)
+      if (profile.is_private) {
+        setVisit(prev => prev + 1)
       } else {
-        await followUser(id)
-        setFollowStatus(prev => ({
-          ...prev,
-          is_following: true,
-          is_mutual: prev.follows_you,
-        }))
+        const [status, people] = await Promise.all([getFollowStatus(id), getUserFollows(id)])
+        setFollowStatus(status)
+        setFollows(people)
       }
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError("That didn't work. Please try again.")
     } finally {
       setFollowLoading(false)
     }
@@ -108,9 +127,13 @@ function UserProfile({ user: currentUser }) {
     </div>
   )
 
+  if (error?.status === 404) return (
+    <NotFound title="Account not found" text="This account doesn't exist or was deleted." user={currentUser} sqlUser={sqlUser} />
+  )
+
   if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-      Error: {error}
+      Error: {error.message}
     </div>
   )
 
@@ -149,12 +172,15 @@ function UserProfile({ user: currentUser }) {
           </div>
 
           {/* Info */}
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <div className="flex items-center gap-4 flex-wrap">
-              <h1 className="text-2xl font-bold text-white">
+              <h1 className="text-xl sm:text-2xl font-bold text-white wrap-anywhere">
                 {profile.display_name || profile.username}
               </h1>
-              <span className="text-zinc-500 text-sm">@{profile.username}</span>
+              <span className="flex items-center gap-1.5 text-zinc-500 text-sm">
+                @{profile.username}
+                {profile.is_private && <LockIcon />}
+              </span>
               {profile.status && (
                 <span className="text-sm text-[#B68EDA] bg-purple-900/30 px-3 py-1 rounded-full">
                   {profile.status}
@@ -177,7 +203,7 @@ function UserProfile({ user: currentUser }) {
             )}
 
             {/* Stats */}
-            <div className="flex gap-6 mt-4 text-sm flex-wrap">
+            {profile.can_see && <div className="flex gap-6 mt-4 text-sm flex-wrap">
               <div>
                 <span className="text-white font-bold">{catalog.length}</span>
                 <span className="text-zinc-500 ml-1">games</span>
@@ -194,57 +220,53 @@ function UserProfile({ user: currentUser }) {
                 <span className="text-white font-bold">{playlists.length}</span>
                 <span className="text-zinc-500 ml-1">playlists</span>
               </div>
-              {profile.follower_count !== undefined && (
-                <div>
-                  <span className="text-white font-bold">{profile.follower_count}</span>
-                  <span className="text-zinc-500 ml-1">followers</span>
-                </div>
-              )}
-              {profile.following_count !== undefined && (
-                <div>
-                  <span className="text-white font-bold">{profile.following_count}</span>
-                  <span className="text-zinc-500 ml-1">following</span>
-                </div>
-              )}
-            </div>
+              {Object.entries(follows).map(([tab, list]) => (
+                <button key={tab} onClick={() => setActiveTab(tab)} className="group cursor-pointer">
+                  <span className="text-white font-bold">{list.length}</span>
+                  <span className="text-zinc-500 group-hover:text-[#B68EDA] transition-colors ml-1">{tab}</span>
+                </button>
+              ))}
+            </div>}
           </div>
 
           {/* Edit or follow button */}
-          {currentUser && (
-            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
-              {isOwnProfile ? (
-                <Link
-                  to="/profile"
-                  className="inline-block px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
-                >
-                  Edit Profile
-                </Link>
-              ) : (
-                <button
-                  onClick={handleFollowToggle}
-                  disabled={followLoading}
-                  className={`px-4 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 ${
-                    followStatus.is_following
-                      ? 'text-zinc-400 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700'
-                      : 'text-white bg-purple-700 hover:bg-purple-800'
-                  }`}
-                >
-                  {followLoading
-                    ? '...'
-                    : followStatus.is_following
-                    ? 'Unfollow'
-                    : followStatus.follows_you
-                    ? 'Follow back'
-                    : 'Follow'}
-                </button>
-              )}
-            </div>
-          )}
+          <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
+            {isOwnProfile ? (
+              <Link
+                to="/profile"
+                className="inline-block px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
+              >
+                Edit Profile
+              </Link>
+            ) : (
+              <button
+                onClick={handleFollowToggle}
+                disabled={followLoading}
+                className={`px-4 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 ${
+                  followStatus.is_following || followStatus.is_requested
+                    ? 'text-zinc-400 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700'
+                    : 'text-white bg-purple-700 hover:bg-purple-800'
+                }`}
+              >
+                {followLoading
+                  ? '...'
+                  : followStatus.is_following
+                  ? 'Unfollow'
+                  : followStatus.is_requested
+                  ? 'Cancel request'
+                  : profile.is_private
+                  ? 'Request to follow'
+                  : followStatus.follows_you
+                  ? 'Follow back'
+                  : 'Follow'}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Tabs */}
-        <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
-          {['catalog', 'reviews', 'guides', 'playlists'].map(tab => (
+        {profile.can_see && <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
+          {['catalog', 'reviews', 'guides', 'playlists', ...Object.keys(follows)].map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -257,11 +279,23 @@ function UserProfile({ user: currentUser }) {
               {tab}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
+      {!profile.can_see && (
+        <div className="px-6 py-20 text-center">
+          <LockIcon className="w-10 h-10 mx-auto text-[#B68EDA]" />
+          <h2 className="mt-4 text-lg font-bold">This account is private</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            {followStatus.is_requested
+              ? `@${profile.username} hasn't answered your request yet.`
+              : `Only approved followers can see @${profile.username}'s catalog, reviews, guides and playlists.`}
+          </p>
+        </div>
+      )}
+
       {/* Tab content and genre graph */}
-      <div className="profile-grid py-8">
+      {profile.can_see && <div className="profile-grid py-8">
         <div>
           {activeTab === 'catalog' && (
             <div className="max-w-sm mx-auto mb-8 lg:ml-0">
@@ -282,21 +316,7 @@ function UserProfile({ user: currentUser }) {
                     {label} ({entries.length})
                   </h3>
                   <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-6 xl:grid-cols-8 gap-3">
-                    {entries.map(entry => (
-                      <Link key={entry.id} to={`/games/${entry.igdb_id}`}>
-                        {entry.cover_url ? (
-                          <img
-                            src={entry.cover_url}
-                            alt={entry.title}
-                            className="w-full aspect-[3/4] object-cover rounded-lg hover:opacity-80 transition-opacity"
-                          />
-                        ) : (
-                          <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
-                            {entry.title || entry.igdb_id}
-                          </div>
-                        )}
-                      </Link>
-                    ))}
+                    {entries.map(entry => <CatalogCover key={entry.id} entry={entry} />)}
                   </div>
                 </div>
               )
@@ -313,35 +333,7 @@ function UserProfile({ user: currentUser }) {
             {reviews.length === 0 ? (
               <p className="text-zinc-500 text-sm">No reviews yet.</p>
             ) : (
-              reviews.map(review => (
-                <div
-                  key={review.id}
-                  className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <Link
-                      to={`/games/${review.igdb_id}`}
-                      className="text-[#B68EDA] font-medium hover:underline"
-                    >
-                      {review.title || `Game #${review.igdb_id}`}
-                    </Link>
-                    {review.rating && (
-                      <span className="text-white font-bold">
-                        {review.rating}
-                        <span className="text-zinc-500 text-sm">/10</span>
-                      </span>
-                    )}
-                  </div>
-                  {review.body && (
-                    <p className="text-zinc-300 text-sm leading-relaxed">
-                      {review.body}
-                    </p>
-                  )}
-                  <p className="text-zinc-600 text-xs mt-2">
-                    {new Date(review.created_at).toLocaleDateString()}
-                  </p>
-                </div>
-              ))
+              reviews.map(review => <ProfileReview key={review.id} review={review} />)
             )}
           </div>
         )}
@@ -410,9 +402,20 @@ function UserProfile({ user: currentUser }) {
           )}
         </div>
         )}
-      </div>
+
+        {/* Followers and following tabs */}
+        {follows[activeTab] && (
+          <UserList users={follows[activeTab]} emptyText={EMPTY_PEOPLE[activeTab]} />
+        )}
+      </div>}
     </div>
   )
 }
 
-export default UserProfile
+// Starts fresh for each person
+function UserProfilePage(props) {
+  const { id } = useParams()
+  return <UserProfile key={id} id={id} {...props} />
+}
+
+export default UserProfilePage

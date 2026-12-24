@@ -55,7 +55,8 @@ function PlaylistCard({ playlist }) {
           {playlist.like_count > 0 && (
             <span>♥ {playlist.like_count}</span>
           )}
-          <span>{playlist.display_name || playlist.username}</span>
+          <span className="truncate">{playlist.display_name || playlist.username}</span>
+          {playlist.visibility === 'private' && <span className="text-yellow-500">Private</span>}
         </div>
       </div>
     </Link>

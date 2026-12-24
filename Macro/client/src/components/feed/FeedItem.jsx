@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import GuideThread from './GuideThread'
 import ReviewThread from './ReviewThread'
 
 function FeedItem({ item }) {
@@ -19,7 +20,6 @@ function FeedItem({ item }) {
     guide_game_title,
     guide_game_cover,
     created_at,
-    is_friend,
     playlist_id,
     playlist_title,
     playlist_cover_previews,
@@ -27,6 +27,7 @@ function FeedItem({ item }) {
   } = item
 
   const actorName = actor_display_name || actor_username
+  const others = (item.thread?.people_count ?? 1) - 1
   const gameTitle = review_game_title || guide_game_title
   const gameCover = review_game_cover || guide_game_cover
 
@@ -37,6 +38,8 @@ function FeedItem({ item }) {
       case 'like': return gameTitle ? 'liked a review of' : 'liked a review'
       case 'reply': return gameTitle ? 'replied to a review of' : 'replied to a review'
       case 'guide_publish': return 'published a guide for'
+      case 'guide_like': return 'liked a guide for'
+      case 'guide_comment': return 'commented on a guide for'
       case 'playlist_create': return 'created a playlist'
       case 'playlist_update': return 'added games to a playlist'
       default: return 'did something with'
@@ -77,6 +80,9 @@ function FeedItem({ item }) {
             >
               {actorName}
             </Link>
+            {others > 0 && (
+              <span className="text-zinc-500">and {others} {others === 1 ? 'other' : 'others'}</span>
+            )}
             <span className="text-zinc-500">{getActionText()}</span>
 
             {gameTitle && type !== 'guide_publish' && (
@@ -146,14 +152,7 @@ function FeedItem({ item }) {
       {/* The review that was liked or replied to */}
       {(type === 'like' || type === 'reply') && <ReviewThread item={item} />}
 
-      {/* Catalog add */}
-      {type === 'catalog_add' && gameTitle && (
-        <div className="ml-12 mt-1">
-          <span className="text-zinc-500 text-xs">
-            Added to catalog
-          </span>
-        </div>
-      )}
+      {(type === 'guide_like' || type === 'guide_comment') && <GuideThread item={item} />}
 
       {/* Playlist */}
       {playlist_title && (
@@ -200,15 +199,6 @@ function FeedItem({ item }) {
               {guide_summary}
             </p>
           </Link>
-        </div>
-      )}
-
-      {/* Viral badge */}
-      {is_friend === 0 && (
-        <div className="ml-12 mt-2">
-          <span className="text-xs text-purple-400 bg-purple-900/20 px-2 py-0.5 rounded-full">
-            Trending in your interests
-          </span>
         </div>
       )}
     </div>

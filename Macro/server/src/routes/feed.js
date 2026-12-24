@@ -6,6 +6,7 @@ import { canSee } from "../privacy.js";
 
 const router = express.Router();
 const PAGE_SIZE = 10;
+const THREAD_REPLIES = 2; // replies shown under a post in For You
 const TRENDING_LIMIT = 50; // max games ranked by /feed/trending
 const TRENDING_PAGE_SIZE = 24; // games per page
 const UPCOMING_LIMIT = 24; // games in the upcoming carousel
@@ -44,8 +45,8 @@ export async function getGameActivityFields(igdbId) {
 const REVIEW_COLUMNS = `
           r.body as review_body,
           r.rating as review_rating,
-          COALESCE(r.title, al.game_title) as review_game_title,
-          COALESCE(r.cover_url, al.game_cover_url) as review_game_cover,
+          COALESCE(r.title, al.game_title, ce.title) as review_game_title,
+          COALESCE(r.cover_url, al.game_cover_url, ce.cover_url) as review_game_cover,
           ru.username as review_author_username,
           ru.display_name as review_author_display_name,
           ru.avatar_url as review_author_avatar_url,
@@ -54,10 +55,39 @@ const REVIEW_JOINS = `
         LEFT JOIN reviews r ON al.review_id = r.id
         LEFT JOIN users ru ON r.user_id = ru.id
         LEFT JOIN replies rep ON al.reply_id = rep.id`;
+// The catalog entry an add is about, unless it was removed
+const CATALOG_JOIN = `
+        OUTER APPLY (
+          SELECT TOP 1 id, title, cover_url FROM catalog_entries
+          WHERE al.type = 'catalog_add' AND user_id = al.user_id AND igdb_id = al.igdb_id
+        ) ce`;
+const GUIDE_COLUMNS = `
+          g.title as guide_title,
+          g.summary as guide_summary,
+          g.game_title as guide_game_title,
+          g.game_cover_url as guide_game_cover,
+          ga.username as guide_author_username,
+          ga.display_name as guide_author_display_name,
+          ga.avatar_url as guide_author_avatar_url,
+          gc.body as guide_comment_body`;
+const GUIDE_JOINS = `
+        LEFT JOIN guides g ON al.guide_id = g.id
+        LEFT JOIN users ga ON g.author_id = ga.id
+        LEFT JOIN guide_comments gc ON al.type = 'guide_comment' AND al.reply_id = gc.id`;
+// Likes, replies and comments from people other than the author
+const ENGAGEMENT = `(
+            (SELECT COUNT(*) FROM likes WHERE review_id = al.review_id AND user_id != r.user_id)
+            + (SELECT COUNT(*) FROM replies WHERE review_id = al.review_id AND user_id != r.user_id)
+            + (SELECT COUNT(*) FROM likes WHERE playlist_id = al.playlist_id AND user_id != p.user_id)
+            + (SELECT COUNT(*) FROM guide_likes WHERE guide_id = al.guide_id AND user_id != g.author_id)
+            + (SELECT COUNT(*) FROM guide_comments WHERE guide_id = al.guide_id AND user_id != g.author_id)
+          )`;
 const VISIBLE_ITEMS = `
         (al.type != 'like' OR r.id IS NOT NULL)
         AND (al.type != 'reply' OR rep.id IS NOT NULL)
-        AND (al.type != 'guide_publish' OR g.visibility = 'public')
+        AND (al.type != 'catalog_add' OR ce.id IS NOT NULL)
+        AND (al.guide_id IS NULL OR (g.visibility = 'public' AND ${canSee("ga", "@userId")}))
+        AND (al.type != 'guide_comment' OR gc.id IS NOT NULL)
         AND ${canSee("u", "@userId")}
         AND (ru.id IS NULL OR ${canSee("ru", "@userId")})`;
 const PLAYLIST_COLUMNS = `
@@ -82,38 +112,43 @@ function withCoverPreviews({ playlist_cover_previews_json: json, ...item }) {
   };
 }
 
-// Helper: log activity 
+// Helper: log activity
+// A failure here shouldn't fail the action itself
 export async function logActivity(pool, {
   userId, type, igdbId, reviewId, replyId,
   playlistId, guideId,
   gameGenres, gamePlatforms, gameThemes,
   gameTitle, gameCoverUrl,
 }) {
-  await pool.request()
-    .input("userId", sql.UniqueIdentifier, userId)
-    .input("type", sql.NVarChar, type)
-    .input("igdbId", sql.NVarChar, igdbId || null)
-    .input("reviewId", sql.UniqueIdentifier, reviewId || null)
-    .input("replyId", sql.UniqueIdentifier, replyId || null)
-    .input("playlistId", sql.UniqueIdentifier, playlistId || null)
-    .input("guideId", sql.UniqueIdentifier, guideId || null)
-    .input("gameGenres", sql.NVarChar, gameGenres || null)
-    .input("gamePlatforms", sql.NVarChar, gamePlatforms || null)
-    .input("gameThemes", sql.NVarChar, gameThemes || null)
-    .input("gameTitle", sql.NVarChar, gameTitle || null)
-    .input("gameCoverUrl", sql.NVarChar, gameCoverUrl || null)
-    .query(`
-      INSERT INTO activity_log (
-        user_id, type, igdb_id, review_id, reply_id,
-        playlist_id, guide_id, game_genres, game_platforms, game_themes,
-        game_title, game_cover_url
-      )
-      VALUES (
-        @userId, @type, @igdbId, @reviewId, @replyId,
-        @playlistId, @guideId, @gameGenres, @gamePlatforms, @gameThemes,
-        @gameTitle, @gameCoverUrl
-      )
-    `);
+  try {
+    await pool.request()
+      .input("userId", sql.UniqueIdentifier, userId)
+      .input("type", sql.NVarChar, type)
+      .input("igdbId", sql.NVarChar, igdbId || null)
+      .input("reviewId", sql.UniqueIdentifier, reviewId || null)
+      .input("replyId", sql.UniqueIdentifier, replyId || null)
+      .input("playlistId", sql.UniqueIdentifier, playlistId || null)
+      .input("guideId", sql.UniqueIdentifier, guideId || null)
+      .input("gameGenres", sql.NVarChar, gameGenres || null)
+      .input("gamePlatforms", sql.NVarChar, gamePlatforms || null)
+      .input("gameThemes", sql.NVarChar, gameThemes || null)
+      .input("gameTitle", sql.NVarChar, gameTitle || null)
+      .input("gameCoverUrl", sql.NVarChar, gameCoverUrl || null)
+      .query(`
+        INSERT INTO activity_log (
+          user_id, type, igdb_id, review_id, reply_id,
+          playlist_id, guide_id, game_genres, game_platforms, game_themes,
+          game_title, game_cover_url
+        )
+        VALUES (
+          @userId, @type, @igdbId, @reviewId, @replyId,
+          @playlistId, @guideId, @gameGenres, @gamePlatforms, @gameThemes,
+          @gameTitle, @gameCoverUrl
+        )
+      `);
+  } catch (err) {
+    console.error("Activity logging failed:", err.message);
+  }
 }
 
 // Helper: keep the one feed item a playlist has up to date
@@ -220,16 +255,14 @@ async function getGamesActivity(pool, userId, gameIds) {
           u.display_name as actor_display_name,
           u.avatar_url as actor_avatar_url,
           ${REVIEW_COLUMNS},
-          g.title as guide_title,
-          g.summary as guide_summary,
-          g.game_title as guide_game_title,
-          g.game_cover_url as guide_game_cover
+          ${GUIDE_COLUMNS}
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         ${REVIEW_JOINS}
-        LEFT JOIN guides g ON al.guide_id = g.id
+        ${CATALOG_JOIN}
+        ${GUIDE_JOINS}
         WHERE al.igdb_id IN (${gameIds.map((_, i) => `@gid${i}`).join(",")})
-        AND al.type IN ('review', 'like', 'reply', 'guide_publish', 'catalog_add')
+        AND al.type IN ('review', 'reply', 'guide_publish', 'guide_comment', 'catalog_add')
         AND ${VISIBLE_ITEMS}
         AND (al.type != 'review' OR r.id IS NOT NULL)
         AND (al.type != 'catalog_add' OR (
@@ -244,8 +277,9 @@ async function getGamesActivity(pool, userId, gameIds) {
   return result.recordset;
 }
 
-// GET /feed/friends 
-router.get("/friends", requireAuth, async (req, res) => {
+// GET /feed/following
+// Everything the people someone follows do
+router.get("/following", requireAuth, async (req, res) => {
   const page = parseInt(req.query.page) || 0;
   const offset = page * PAGE_SIZE;
 
@@ -271,31 +305,15 @@ router.get("/friends", requireAuth, async (req, res) => {
           u.display_name as actor_display_name,
           u.avatar_url as actor_avatar_url,
           ${REVIEW_COLUMNS},
-          g.title as guide_title,
-          g.summary as guide_summary,
-          g.game_title as guide_game_title,
-          g.game_cover_url as guide_game_cover,
-          ce.title as catalog_game_title,
-          ce.cover_url as catalog_game_cover,
+          ${GUIDE_COLUMNS},
           ${PLAYLIST_COLUMNS}
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         ${REVIEW_JOINS}
+        ${CATALOG_JOIN}
         LEFT JOIN playlists p ON al.playlist_id = p.id
-        LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-        LEFT JOIN catalog_entries ce ON al.user_id = ce.user_id 
-          AND al.igdb_id = ce.igdb_id 
-          AND al.type = 'catalog_add'
-        WHERE al.user_id IN (
-          SELECT uf1.following_id
-          FROM user_follows uf1
-          WHERE uf1.follower_id = @userId
-          AND EXISTS (
-            SELECT 1 FROM user_follows uf2
-            WHERE uf2.follower_id = uf1.following_id
-            AND uf2.following_id = @userId
-          )
-        )
+        ${GUIDE_JOINS}
+        WHERE al.user_id IN (SELECT following_id FROM user_follows WHERE follower_id = @userId)
         AND ${VISIBLE_ITEMS}
         AND ${VISIBLE_PLAYLISTS}
         ORDER BY al.created_at DESC
@@ -308,8 +326,50 @@ router.get("/friends", requireAuth, async (req, res) => {
   }
 });
 
-// GET /feed/following 
-router.get("/following", requireAuth, async (req, res) => {
+// Helper: the newest replies on each post, keyed by review or guide id
+async function getThreads(pool, userId, items) {
+  const threads = new Map();
+  const postIds = items.filter(item => item.reply_id).map(item => item.review_id || item.guide_id);
+  if (postIds.length === 0) return threads;
+
+  const result = await pool.request()
+    .input("userId", sql.UniqueIdentifier, userId)
+    .input("postIds", sql.NVarChar, postIds.join(","))
+    .input("limit", sql.Int, THREAD_REPLIES)
+    .query(`
+      SELECT * FROM (
+        SELECT
+          t.id, t.post_id, t.body, t.created_at,
+          u.username, u.display_name, u.avatar_url,
+          ROW_NUMBER() OVER (PARTITION BY t.post_id ORDER BY t.created_at DESC, t.id) as reply_rank,
+          COUNT(*) OVER (PARTITION BY t.post_id) as reply_count,
+          -- Counts each person once
+          CAST(DENSE_RANK() OVER (PARTITION BY t.post_id ORDER BY t.user_id)
+            + DENSE_RANK() OVER (PARTITION BY t.post_id ORDER BY t.user_id DESC) - 1 as int) as people_count
+        FROM (
+          SELECT id, review_id as post_id, user_id, body, created_at FROM replies
+          UNION ALL
+          SELECT id, guide_id, user_id, body, created_at FROM guide_comments
+        ) t
+        JOIN users u ON t.user_id = u.id
+        WHERE t.post_id IN (SELECT CAST(value as uniqueidentifier) FROM STRING_SPLIT(@postIds, ','))
+        AND t.user_id != @userId
+        AND ${canSee("u", "@userId")}
+      ) ranked
+      WHERE reply_rank <= @limit
+      ORDER BY reply_rank DESC
+    `);
+
+  for (const { post_id, reply_rank: _rank, reply_count, people_count, ...reply } of result.recordset) {
+    if (!threads.has(post_id)) threads.set(post_id, { reply_count, people_count, replies: [] });
+    threads.get(post_id).replies.push(reply);
+  }
+  return threads;
+}
+
+// GET /feed/for-you
+// Posts that match the tags someone follows, with their newest replies
+router.get("/for-you", requireAuth, async (req, res) => {
   const page = parseInt(req.query.page) || 0;
   const offset = page * PAGE_SIZE;
   const VIRAL_THRESHOLD = 1;
@@ -354,7 +414,13 @@ router.get("/following", requireAuth, async (req, res) => {
       .input("platformList", sql.NVarChar, platformList)
       .input("themeList", sql.NVarChar, themeList)
       .query(`
+        SELECT * FROM (
         SELECT
+          -- The newest reply stands for its post, then the post itself
+          ROW_NUMBER() OVER (
+            PARTITION BY COALESCE(al.review_id, al.guide_id, al.id)
+            ORDER BY CASE WHEN al.type IN ('reply', 'guide_comment') THEN 0 ELSE 1 END, al.created_at DESC, al.id
+          ) as post_rank,
           al.id,
           al.type,
           al.igdb_id,
@@ -368,31 +434,12 @@ router.get("/following", requireAuth, async (req, res) => {
           u.avatar_url as actor_avatar_url,
           ${REVIEW_COLUMNS},
           ${PLAYLIST_COLUMNS},
-          g.title as guide_title,
-          g.summary as guide_summary,
-          g.game_title as guide_game_title,
-          g.game_cover_url as guide_game_cover,
-          (
-            SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
-          ) + (
-            SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
-          ) + (
-            SELECT COUNT(*) FROM likes WHERE playlist_id = al.playlist_id
-          ) as engagement_count,
-          CASE WHEN EXISTS (
-            SELECT 1 FROM user_follows uf1
-            WHERE uf1.follower_id = @userId
-            AND uf1.following_id = al.user_id
-            AND EXISTS (
-              SELECT 1 FROM user_follows uf2
-              WHERE uf2.follower_id = al.user_id
-              AND uf2.following_id = @userId
-            )
-          ) THEN 1 ELSE 0 END as is_friend
+          ${GUIDE_COLUMNS}
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         ${REVIEW_JOINS}
-        LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
+        ${CATALOG_JOIN}
+        ${GUIDE_JOINS}
         LEFT JOIN playlists p ON al.playlist_id = p.id
         WHERE (
           -- match genres/platforms/themes tags
@@ -411,51 +458,28 @@ router.get("/following", requireAuth, async (req, res) => {
             WHERE st.value IN (SELECT value FROM STRING_SPLIT(@themeList, ','))
           ))
         )
+        AND al.type IN ('review', 'reply', 'guide_publish', 'guide_comment', 'playlist_create', 'playlist_update')
+        AND al.user_id != @userId
         AND ${VISIBLE_ITEMS}
         AND ${VISIBLE_PLAYLISTS}
-        -- NEW: Ensure catalog_adds only show for mutual friends, never for viral Discovery
-        AND (al.type != 'catalog_add' OR EXISTS (
-            SELECT 1 FROM user_follows uf1
-            WHERE uf1.follower_id = @userId
-            AND uf1.following_id = al.user_id
-            AND EXISTS (
-              SELECT 1 FROM user_follows uf2
-              WHERE uf2.follower_id = al.user_id
-              AND uf2.following_id = @userId
-            )
-        ))
+        -- Posts from people they don't follow need some engagement
         AND (
-          -- friends see everything including catalog adds
-          EXISTS (
-            SELECT 1 FROM user_follows uf1
-            WHERE uf1.follower_id = @userId AND uf1.following_id = al.user_id
-            AND EXISTS (
-              SELECT 1 FROM user_follows uf2
-              WHERE uf2.follower_id = al.user_id AND uf2.following_id = @userId
-            )
-          )
-          OR
-          -- non-friends only see reviews and playlists if viral, never catalog adds
-          (
-            al.type != 'catalog_add'
-            AND (
-              (
-                SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
-              ) + (
-                SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
-              ) + (
-                SELECT COUNT(*) FROM likes WHERE playlist_id = al.playlist_id
-              )
-            ) >= @viralThreshold
-          )
+          EXISTS (SELECT 1 FROM user_follows WHERE follower_id = @userId AND following_id = al.user_id)
+          OR ${ENGAGEMENT} >= @viralThreshold
         )
-        ORDER BY al.created_at DESC
+        ) items
+        WHERE post_rank = 1
+        ORDER BY created_at DESC, id
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    res.json(result.recordset.map(withCoverPreviews));
+    const threads = await getThreads(pool, userId, result.recordset);
+    res.json(result.recordset.map(({ post_rank: _rank, ...item }) => ({
+      ...withCoverPreviews(item),
+      thread: threads.get(item.reply_id && (item.review_id || item.guide_id)),
+    })));
   } catch (err) {
-    console.error("Following feed error:", err);
+    console.error("For You feed error:", err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -644,8 +668,8 @@ router.get("/trending", optionalAuth, async (req, res) => {
           igdb_id,
           SUM(CASE WHEN type = 'review' THEN 10 ELSE 0 END) +
           SUM(CASE WHEN type = 'catalog_add' THEN 5 ELSE 0 END) +
-          SUM(CASE WHEN type = 'like' THEN 2 ELSE 0 END) +
-          SUM(CASE WHEN type = 'reply' THEN 1 ELSE 0 END) +
+          SUM(CASE WHEN type IN ('like', 'guide_like') THEN 2 ELSE 0 END) +
+          SUM(CASE WHEN type IN ('reply', 'guide_comment') THEN 1 ELSE 0 END) +
           SUM(CASE WHEN type = 'guide_publish' THEN 8 ELSE 0 END) as macro_score
         FROM activity_log
         WHERE created_at > DATEADD(day, -7, GETUTCDATE())

@@ -1,8 +1,8 @@
 function Radio({ activeTab, onTabChange }) {
   const tabs = [
     { value: 'home', label: 'Home' },
-    { value: 'following', label: 'Your Feed' },
-    { value: 'friends', label: 'Friends' },
+    { value: 'foryou', label: 'For You' },
+    { value: 'following', label: 'Following' },
   ]
 
   return (

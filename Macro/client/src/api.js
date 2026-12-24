@@ -160,7 +160,7 @@ export const likeReview = (id) =>
   request(`/reviews/${id}/like`, { method: "POST" });
 
 // Feed
-export const getFriendsFeed = (page = 0) => request(`/feed/friends?page=${page}`);
+export const getForYouFeed = (page = 0) => request(`/feed/for-you?page=${page}`);
 export const getFollowingFeed = (page = 0) => request(`/feed/following?page=${page}`);
 export const getTrendingFeed = (page = 0) => request(`/feed/trending?page=${page}`);
 

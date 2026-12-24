@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useState, useEffect, useRef } from 'react'
+import { useParams, useSearchParams, Link } from 'react-router-dom'
 import Header from '../../components/header/header'
 import LoginPrompt from '../../components/LoginPrompt'
 import NotFound from '../../components/NotFound'
@@ -20,13 +20,29 @@ import {
 } from '../../api'
 
 // Comment 
-function Comment({ comment, user, allComments, onReply, onEdit, onDelete, depth = 0 }) {
+function Comment({ comment, user, allComments, onReply, onEdit, onDelete, linkedId, depth = 0 }) {
   const { showError } = useMessages()
   const [replying, setReplying] = useState(false)
   const [replyBody, setReplyBody] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const directReplies = allComments.filter(c => c.parent_comment_id === comment.id)
   const { is_hidden: hidden } = comment
+  const linked = comment.id === linkedId
+  const commentRef = useRef(null)
+
+  useEffect(() => {
+    if (!linked) return
+    // Images loading above move the comment, so scroll again until the reader takes over
+    const observer = new ResizeObserver(() => commentRef.current.scrollIntoView({ block: 'center' }))
+    observer.observe(document.body)
+    const stop = () => observer.disconnect()
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+    events.forEach(event => window.addEventListener(event, stop))
+    return () => {
+      stop()
+      events.forEach(event => window.removeEventListener(event, stop))
+    }
+  }, [linked])
 
   async function handleReply(e) {
     e.preventDefault()
@@ -45,7 +61,7 @@ function Comment({ comment, user, allComments, onReply, onEdit, onDelete, depth 
 
   return (
     <div className={`${depth > 0 ? 'ml-8 border-l border-purple-900/20 pl-4' : ''}`}>
-      <div className="py-3">
+      <div ref={commentRef} className={`py-3 ${linked ? 'my-2 px-3 bg-purple-500/15 rounded-lg' : ''}`}>
         <div className="flex items-center gap-2 mb-1">
           <span className="text-[#B68EDA] text-sm font-medium">
             {hidden ? 'Private account' : comment.display_name || comment.username}
@@ -101,6 +117,7 @@ function Comment({ comment, user, allComments, onReply, onEdit, onDelete, depth 
           onReply={onReply}
           onEdit={onEdit}
           onDelete={onDelete}
+          linkedId={linkedId}
           depth={depth + 1}
         />
       ))}
@@ -112,6 +129,7 @@ function Comment({ comment, user, allComments, onReply, onEdit, onDelete, depth 
 function Guide({ id, user, sqlUser }) {
   const { goToLogin } = useLogin()
   const { showError } = useMessages()
+  const [searchParams] = useSearchParams()
   const [guide, setGuide] = useState(null)
   const [comments, setComments] = useState([])
   const [liked, setLiked] = useState(false)
@@ -377,6 +395,7 @@ function Guide({ id, user, sqlUser }) {
                     onReply={addComment}
                     onEdit={editComment}
                     onDelete={removeComment}
+                    linkedId={searchParams.get('comment')}
                     depth={0}
                   />
                 ))

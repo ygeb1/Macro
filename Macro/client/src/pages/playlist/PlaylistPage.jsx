@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {useNavigate } from 'react-router-dom'
 import { heroImg, } from '../../assets/assets.js'
@@ -6,48 +6,26 @@ import {Button} from "@material-tailwind/react";
 
 import {
 getPlaylist,
-//likeReview,
-getMe,
+likePlaylist,
+unlikePlaylist,
+getUserCatalog,
 } from '../../api'
+import CatalogSelect from '../../components/CatalogSelect'
+import CoverRow from '../../components/CoverRow'
+import NotFound from '../../components/NotFound'
+import { useLogin } from '../../components/useLogin'
 
-// reuse api functions
-const BASE_URL = import.meta.env.VITE_API_URL;
-
-async function authHeaders() {
-const { getToken } = await import('../../auth')
-const token = await getToken()
-return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-}
-}
-
-async function likePlaylist(id) {
-const res = await fetch(`${BASE_URL}/playlists/${id}/like`, {
-    method: 'POST',
-    headers: await authHeaders(),
-})
-if (!res.ok) throw new Error('Failed to like')
-return res.json()
-}
-
-async function unlikePlaylist(id) {
-const res = await fetch(`${BASE_URL}/playlists/${id}/like`, {
-    method: 'DELETE',
-    headers: await authHeaders(),
-})
-if (!res.ok) throw new Error('Failed to unlike')
-return res.json()
-}
-
-function PlaylistPage({ user: currentUser }) {
+function Playlist({ id, user: currentUser, sqlUser }) {
     const nav = useNavigate();
+    const { goToLogin } = useLogin()
+    const myId = sqlUser?.id
 
-    const { id } = useParams()
     const [playlist, setPlaylist] = useState(null)
-    const [currentUserData, setCurrentUserData] = useState(null)
+    // My catalog status for each game
+    const [catalog, setCatalog] = useState({})
     const [liked, setLiked] = useState(false)
     const [likeCount, setLikeCount] = useState(0)
+    const savingLike = useRef(false)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState(null)
 
@@ -57,15 +35,9 @@ function PlaylistPage({ user: currentUser }) {
         const data = await getPlaylist(id)
         setPlaylist(data)
         setLikeCount(data.like_count || 0)
-
-        if (currentUser) {
-            try {
-            const me = await getMe()
-            setCurrentUserData(me)
-        } catch {error}
-        }
+        setLiked(!!data.liked_by_me)
     } catch (err) {
-        setError(err.message)
+        setError(err)
     } finally {
         setLoading(false)
     }
@@ -73,8 +45,21 @@ function PlaylistPage({ user: currentUser }) {
     load()
 }, [id, currentUser])
 
+useEffect(() => {
+    if (!myId) return
+    getUserCatalog(myId)
+        .then(entries => setCatalog(Object.fromEntries(entries.map(e => [e.igdb_id, e.status]))))
+        .catch(console.error)
+}, [myId])
+
+function handleCatalogSaved(igdbId, status) {
+    setCatalog(prev => ({ ...prev, [igdbId]: status }))
+}
+
 async function handleLike() {
-    if (!currentUser) return
+    if (!currentUser) return goToLogin()
+    if (savingLike.current) return
+    savingLike.current = true
     try {
     if (liked) {
         await unlikePlaylist(id)
@@ -87,6 +72,8 @@ async function handleLike() {
     }
     } catch (err) {
     console.error(err)
+    } finally {
+    savingLike.current = false
     }
 }
 
@@ -96,15 +83,19 @@ if (loading) return (
     </div>
 )
 
+if (error?.status === 404) return (
+  <NotFound title="Playlist not found" text="This playlist doesn't exist or is private." user={currentUser} sqlUser={sqlUser} />
+)
+
 if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-    Error: {error}
+    Error: {error.message}
     </div>
 )
 
 if (!playlist) return null
 
-const isOwner = currentUserData?.id === playlist.user_id
+const isOwner = myId === playlist.user_id
 
 return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
@@ -115,41 +106,11 @@ return (
         
 
         <div className="max-w-4xl mx-auto px-6 py-8">
-        <div className="absolute left-4 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
+        {/* The logo moves above the title when there is no room beside it */}
+        <div className="-ml-6 -mt-3 mb-4 min-[1360px]:absolute min-[1360px]:left-4 min-[1360px]:m-0 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
             <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
         </div>
-        {/* Preview covers grid */}
-        {playlist.games?.length > 0 && (
-            <div className="flex gap-2 mb-6">
-            {playlist.games.slice(0, 4).map((game, /*i*/) => (
-                game.cover_url ? (
-                <img
-                    key={game.id}
-                    src={game.cover_url}
-                    alt={game.title}
-                    className="w-16 h-22 object-cover rounded-lg"
-                    style={{ height: '88px' }}
-                />
-                ) : (
-                <div
-                    key={game.id}
-                    className="w-16 bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-700 text-xs"
-                    style={{ height: '88px' }}
-                >
-                    ?
-                </div>
-                )
-            ))}
-            {playlist.games.length > 4 && (
-                <div
-                className="w-16 bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-500 text-sm font-medium"
-                style={{ height: '88px' }}
-                >
-                +{playlist.games.length - 4}
-                </div>
-            )}
-            </div>
-        )}
+        {playlist.games?.length > 0 && <CoverRow games={playlist.games} />}
 
         <h1 className="text-3xl font-bold text-white mb-2">{playlist.title}</h1>
 
@@ -187,18 +148,17 @@ return (
             </span>
 
             {/* Like button */}
-            {currentUser && (
             <button
                 onClick={handleLike}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm transition-colors ${
+                aria-pressed={liked}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm transition-colors cursor-pointer ${
                 liked
                     ? 'bg-purple-900/30 border-purple-500 text-purple-300'
                     : 'border-zinc-700 text-zinc-400 hover:border-purple-500'
                 }`}
             >
-                ♥ {likeCount > 0 ? likeCount : ''} Like
+                ♥ {likeCount > 0 ? likeCount : ''} {liked ? 'Liked' : 'Like'}
             </button>
-            )}
 
             {isOwner && (
             <Link
@@ -215,17 +175,23 @@ return (
     {/* Game list */}
     <div className="max-w-4xl mx-auto px-6 py-8">
         {!playlist.games?.length ? (
-        <p className="text-zinc-500 text-sm">No games in this playlist yet.</p>
+        <p className="text-zinc-500 text-sm">
+            No games in this playlist yet.
+            {isOwner && ' Open any game and choose "+ Playlist" to add it here.'}
+        </p>
         ) : (
         <div className="space-y-2">
             {playlist.games.map((game, i) => (
-            <Link
+            <div
                 key={game.id}
+                className="flex items-center gap-3 bg-[#160f20] border border-purple-900/20 rounded-xl p-3 hover:border-purple-500/40 transition-colors"
+            >
+            <Link
                 to={`/games/${game.igdb_id}`}
-                className="flex items-center gap-4 bg-[#160f20] border border-purple-900/20 rounded-xl p-3 hover:border-purple-500/40 transition-colors group"
+                className="flex flex-1 min-w-0 items-center gap-3 sm:gap-4 group"
             >
                 {/* Position number */}
-                <span className="text-zinc-700 text-sm w-6 text-center shrink-0">
+                <span className="hidden sm:block text-zinc-700 text-sm w-6 text-center shrink-0">
                 {i + 1}
                 </span>
 
@@ -244,24 +210,37 @@ return (
 
                 {/* Title */}
                 <div className="flex-1 min-w-0">
-                <p className="text-white font-medium group-hover:text-[#B68EDA] transition-colors truncate">
+                <p className="text-sm sm:text-base text-white font-medium group-hover:text-[#B68EDA] transition-colors line-clamp-2">
                     {game.title || game.igdb_id}
                 </p>
-                <p className="text-zinc-600 text-xs mt-0.5">
+                <p className="hidden sm:block text-zinc-600 text-xs mt-0.5">
                     Added {new Date(game.added_at).toLocaleDateString()}
                 </p>
                 </div>
-
-                <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4 text-zinc-700 group-hover:text-purple-500 transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
             </Link>
+            {currentUser ? (
+                <CatalogSelect game={game} status={catalog[game.igdb_id]} onSaved={handleCatalogSaved} />
+            ) : (
+                <button
+                    onClick={goToLogin}
+                    className="shrink-0 px-2.5 py-2 text-xs sm:text-sm text-[#B68EDA] bg-[#1f152e] border border-purple-900/40 rounded-lg hover:border-purple-500/60 transition-colors cursor-pointer"
+                >
+                    + Catalog
+                </button>
+            )}
+            </div>
             ))}
         </div>
         )}
     </div>
     </div>
 )
+}
+
+// Starts fresh for each playlist
+function PlaylistPage(props) {
+  const { id } = useParams()
+  return <Playlist key={id} id={id} {...props} />
 }
 
 export default PlaylistPage

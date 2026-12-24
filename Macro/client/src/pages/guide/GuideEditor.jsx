@@ -3,11 +3,14 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import Header from '../../components/header/header'
 import GamePicker from '../../components/GamePicker'
 import LeaveDialog from '../../components/LeaveDialog'
+import { useMessages } from '../../components/messagesContext'
+import { UNPUBLISH_QUESTION } from '../../components/unpublishQuestion'
 import useLeaveWarning from '../../components/useLeaveWarning'
 import {
   getGuide,
   createGuide,
   updateGuide,
+  unpublishGuide,
   saveGuideContent,
   uploadImage,
 } from '../../api'
@@ -23,6 +26,8 @@ const BLOCK_TYPES = [
   { type: 'unordered_list', label: 'Bullet list', icon: '•' },
   { type: 'divider', label: 'Divider', icon: '—' },
 ]
+
+const SAVE_FAILED = "Your guide didn't save. Please try again."
 
 const CALLOUT_VARIANTS = ['tip', 'warning', 'note', 'important']
 
@@ -42,6 +47,7 @@ function parseVideoUrl(url) {
 
 // Individual block editors 
 function BlockEditor({ block, onChange, onDelete, onMoveUp, onMoveDown }) {
+  const { showError } = useMessages()
   const [videoUrl, setVideoUrl] = useState('')
   const [videoError, setVideoError] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -59,8 +65,8 @@ function BlockEditor({ block, onChange, onDelete, onMoveUp, onMoveDown }) {
       const url = await uploadImage(file, 'review')
       await new Promise(r => setTimeout(r, 2000))
       update({ url })
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError("The image didn't upload. Please try again.")
     } finally {
       setUploading(false)
     }
@@ -369,6 +375,7 @@ function ChapterEditor({ chapter, onChange, onDelete, onMoveUp, onMoveDown }) {
 
 // Main editor 
 function GuideEditor( {user, sqlUser}) {
+  const { confirm, showMessage, showError } = useMessages()
   const { id } = useParams()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -391,6 +398,7 @@ function GuideEditor( {user, sqlUser}) {
   // The game is fixed once saved or when opened from a game page
   const canChangeGame = !guideId && !searchParams.get('igdbId')
 
+  const isPublished = visibility === 'public'
   const hasChanges = title !== saved.title
     || summary !== saved.summary
     || igdbId !== saved.igdbId
@@ -427,8 +435,8 @@ function GuideEditor( {user, sqlUser}) {
       await saveGuideContent(guideId, chapters)
       setSaved(prev => ({ ...prev, chapters }))
       setLastSaved(new Date())
-    } catch (err) {
-      if (!silent) alert(err.message)
+    } catch {
+      if (!silent) showError(SAVE_FAILED)
     } finally {
       if (!silent) setSaving(false)
     }
@@ -453,7 +461,7 @@ function GuideEditor( {user, sqlUser}) {
 
   async function handleCreate() {
     if (!title.trim() || !igdbId) {
-      alert('Please enter a title and choose a game')
+      showError('Please enter a title and choose a game.')
       return
     }
     setSaving(true)
@@ -471,8 +479,8 @@ function GuideEditor( {user, sqlUser}) {
       await saveGuideContent(newId, chapters)
       setSaved(prev => ({ ...prev, chapters }))
       navigate(`/guides/${newId}/edit`, { replace: true })
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError(SAVE_FAILED)
     } finally {
       setSaving(false)
     }
@@ -488,9 +496,9 @@ function GuideEditor( {user, sqlUser}) {
       setSaved(prev => ({ ...prev, title, summary }))
       setVisibility('public')
       setLastSaved(new Date())
-      alert('Guide published!')
-    } catch (err) {
-      alert(err.message)
+      showMessage(isPublished ? 'Guide updated' : 'Guide published')
+    } catch {
+      showError(SAVE_FAILED)
     } finally {
       setSaving(false)
     }
@@ -508,8 +516,22 @@ function GuideEditor( {user, sqlUser}) {
       await saveGuideContent(guideId, chapters)
       setSaved(prev => ({ ...prev, chapters }))
       setLastSaved(new Date())
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError(SAVE_FAILED)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleUnpublish() {
+    if (!(await confirm(UNPUBLISH_QUESTION))) return
+    setSaving(true)
+    try {
+      await unpublishGuide(guideId)
+      setVisibility('draft')
+      showMessage('Guide moved to your drafts')
+    } catch {
+      showError("The guide wasn't unpublished. Please try again.")
     } finally {
       setSaving(false)
     }
@@ -527,9 +549,11 @@ function GuideEditor( {user, sqlUser}) {
     setChapters(prev => prev.map((c, i) => i === index ? chapter : c))
   }
 
-  function deleteChapter(index) {
-    if (!confirm('Delete this chapter?')) return
-    setChapters(prev => prev.filter((_, i) => i !== index))
+  async function deleteChapter(index) {
+    const { id: chapterId, title: chapterTitle } = chapters[index]
+    const confirmed = await confirm({ title: `Delete ${chapterTitle || 'this chapter'}?`, button: 'Delete' })
+    if (!confirmed) return
+    setChapters(prev => prev.filter(c => c.id !== chapterId))
   }
 
   function moveChapter(index, direction) {
@@ -562,11 +586,11 @@ function GuideEditor( {user, sqlUser}) {
             ← Back
           </button>
           <span className={`text-xs px-2 py-1 rounded-full ${
-            visibility === 'public'
+            isPublished
               ? 'bg-green-900/30 text-green-400'
               : 'bg-zinc-800 text-zinc-500'
           }`}>
-            {visibility === 'public' ? 'Published' : 'Draft'}
+            {isPublished ? 'Published' : 'Draft'}
           </span>
           {lastSaved && (
             <span className="text-zinc-600 text-xs">
@@ -577,18 +601,18 @@ function GuideEditor( {user, sqlUser}) {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={handleSaveDraft}
+            onClick={isPublished ? handleUnpublish : handleSaveDraft}
             disabled={saving}
             className="px-4 py-2 text-sm text-zinc-300 bg-zinc-800 rounded-lg hover:bg-zinc-700 disabled:opacity-50"
           >
-            {saving ? 'Saving...' : 'Save draft'}
+            {saving ? 'Saving...' : isPublished ? 'Unpublish' : 'Save draft'}
           </button>
           <button
             onClick={handlePublish}
             disabled={saving || !guideId}
             className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 disabled:opacity-50"
           >
-            {visibility === 'public' ? 'Update' : 'Publish'}
+            {isPublished ? 'Update' : 'Publish'}
           </button>
         </div>
       </div>

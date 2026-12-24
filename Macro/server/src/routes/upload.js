@@ -1,5 +1,4 @@
 import express from "express";
-import dotenv from "dotenv";
 import {
   BlobServiceClient,
   generateBlobSASQueryParameters,
@@ -58,5 +57,16 @@ router.post("/image", requireAuth, async (req, res) => {
     res.status(500).json({ error: "Failed to generate upload URL" });
   }
 });
+
+// Avatar file names start with the owner's id
+export async function deleteAvatars(uid) {
+  const container = new BlobServiceClient(
+    `https://${accountName}.blob.core.windows.net`,
+    sharedKeyCredential
+  ).getContainerClient("processed");
+  for await (const blob of container.listBlobsFlat({ prefix: `avatars/${uid}-` })) {
+    await container.deleteBlob(blob.name);
+  }
+}
 
 export default router;

@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { heroImg, } from '../../assets/assets.js'
 import {
   getMe,
@@ -7,15 +7,34 @@ import {
   getUserCatalog,
   getUserReviews,
   getPlaylists,
-  getFollows,
-  removeCatalogEntry,
+  getUserFollows,
+  getFollowRequests,
+  acceptFollowRequest,
+  declineFollowRequest,
+  removeFollower,
+  updateReview,
+  deleteReview,
   getMyGuides,
   deleteGuide,
-  uploadImage
+  unpublishGuide,
 } from '../../api'
+import { logout } from '../../auth'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
+import NewPlaylistDialog from '../../components/NewPlaylistDialog'
 import GenreGraph from '../../components/genregraph/GenreGraph'
+import Avatar from '../../components/Avatar'
+import AvatarUpload from '../../components/AvatarUpload'
+import UserList from '../../components/UserList'
+import LockIcon from '../../components/LockIcon'
+import ProfileMenu from '../../components/ProfileMenu'
+import CatalogCover from '../../components/CatalogCover'
+import CatalogDialog from '../../components/CatalogDialog'
+import FollowedTags from '../../components/FollowedTags'
+import ProfileReview from '../../components/ProfileReview'
+import ShareDialog from '../../components/share/ShareDialog'
+import { UNPUBLISH_QUESTION } from '../../components/unpublishQuestion'
+import { useMessages } from '../../components/messagesContext'
 
 
 const STATUS_LABELS = {
@@ -25,27 +44,42 @@ const STATUS_LABELS = {
   want_to_play: 'Want to Play',
 }
 
+const EMPTY_PEOPLE = {
+  friends: "No friends yet. Follow someone and if they follow you back you'll be friends.",
+  followers: 'No followers yet.',
+  following: 'Not following anyone yet.',
+}
+
 const VISIBILITY_STYLES = {
   public: 'bg-green-900/20 text-green-400 border-green-900/40',
   draft: 'bg-zinc-800 text-zinc-500 border-zinc-700',
   private: 'bg-yellow-900/20 text-yellow-500 border-yellow-900/40',
 }
 
+const TABS = ['catalog', 'reviews', 'guides', 'playlists', 'friends', 'followers', 'following']
+
+const SMALL_BUTTON = 'flex-1 px-3 py-1.5 text-xs rounded-lg transition-colors cursor-pointer'
+
 function MyProfile({ onProfileUpdate }) {
   const nav = useNavigate();
+  const [searchParams] = useSearchParams()
+  const { confirm, showMessage, showError } = useMessages()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
-  const [friends, setFriends] = useState([])
-  const [following, setFollowing] = useState([])
+  const [follows, setFollows] = useState({ followers: [], following: [] })
+  const [requests, setRequests] = useState([])
   const [guides, setGuides] = useState([])
-  const [activeTab, setActiveTab] = useState('catalog')
+  const [activeTab, setActiveTab] = useState(TABS.find(tab => tab === searchParams.get('tab')) || 'catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
-  const fileInputRef = useRef(null)
   const [uploading, setUploading] = useState(false)
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false)
+  const [editingEntry, setEditingEntry] = useState(null)
+  // reviewId is empty when sharing the profile
+  const [sharing, setSharing] = useState(null)
 
   // Edit form state
   const [editing, setEditing] = useState(false)
@@ -61,26 +95,23 @@ function MyProfile({ onProfileUpdate }) {
       try {
         const me = await getMe()
         setProfile(me)
-        setEditDisplayName(me.display_name || '')
-        setEditBio(me.bio || '')
-        setEditStatus(me.status || '')
-        setEditAvatarUrl(me.avatar_url || '')
 
-        const [catalogData, reviewsData, playlistsData, followsData, guidesData] =
+        const [catalogData, reviewsData, playlistsData, followsData, guidesData, requestsData] =
           await Promise.all([
             getUserCatalog(me.id),
             getUserReviews(me.id),
             getPlaylists(me.id),
-            getFollows(),
+            getUserFollows(me.id),
             getMyGuides(),
+            getFollowRequests(),
           ])
 
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
-        setFriends(followsData.users?.filter(u => u.is_mutual) || [])
-        setFollowing(followsData.users?.filter(u => !u.is_mutual) || [])
+        setFollows(followsData)
         setGuides(guidesData)
+        setRequests(requestsData)
       } catch (err) {
         setError(err.message)
       } finally {
@@ -90,28 +121,20 @@ function MyProfile({ onProfileUpdate }) {
     load()
   }, [])
 
-  async function handleAvatarUpload(e) {
-    const file = e.target.files[0]
-    if (!file) return
-
-    if (file.size > 5 * 1024 * 1024) { // 5MB limit for avatars
-      setSaveError('Avatar must be under 5MB')
-      return
-    }
-
-    setUploading(true)
+  function startEditing() {
+    setEditDisplayName(profile.display_name || '')
+    setEditBio(profile.bio || '')
+    setEditStatus(profile.status || '')
+    setEditAvatarUrl(profile.avatar_url || '')
     setSaveError('')
-    try {
-      // We pass 'avatar' as the purpose so it goes to the /avatars prefix
-      const finalUrl = await uploadImage(file, 'avatar')
-      setEditAvatarUrl(finalUrl)
-    } catch (err) {
-      setSaveError('Upload failed: ' + err.message)
-    } finally {
-      setUploading(false)
-      e.target.value = '' // Reset input
-    }
+    setEditing(true)
   }
+
+  async function handleLogout() {
+    await logout()
+    nav('/login')
+  }
+
   async function handleSave(e) {
     e.preventDefault()
     setSaveError('')
@@ -134,23 +157,78 @@ function MyProfile({ onProfileUpdate }) {
     }
   }
 
-  async function handleRemoveFromCatalog(igdbId) {
-    if (!confirm('Remove this game from your catalog?')) return
+  async function handlePlaylistCreated() {
+    setPlaylists(await getPlaylists(profile.id))
+    setCreatingPlaylist(false)
+  }
+
+  async function handleEditReview(id, rating, body) {
+    await updateReview(id, rating, body)
+    setReviews(prev => prev.map(r => (r.id === id ? { ...r, rating, body } : r)))
+  }
+
+  async function handleDeleteReview(id) {
+    const confirmed = await confirm({
+      title: 'Delete your review?',
+      text: "Its likes and replies will be deleted too. This can't be undone.",
+      button: 'Delete',
+    })
+    if (!confirmed) return
     try {
-      await removeCatalogEntry(igdbId)
-      setCatalog(prev => prev.filter(e => e.igdb_id !== igdbId))
-    } catch (err) {
-      alert(err.message)
+      await deleteReview(id)
+      setReviews(prev => prev.filter(r => r.id !== id))
+      showMessage('Review deleted')
+    } catch {
+      showError("Your review wasn't deleted. Please try again.")
+    }
+  }
+
+  async function handleRequest(person, accept) {
+    try {
+      await (accept ? acceptFollowRequest(person.id) : declineFollowRequest(person.id))
+      setRequests(prev => prev.filter(r => r.id !== person.id))
+      if (accept) setFollows(await getUserFollows(profile.id))
+    } catch {
+      showError("That didn't work. Please try again.")
+    }
+  }
+
+  async function handleRemoveFollower(person) {
+    const confirmed = await confirm({
+      title: `Remove @${person.username}?`,
+      text: profile.is_private
+        ? "They won't be able to see your posts, and need to ask to follow you again."
+        : 'They can follow you again while your account is public.',
+      button: 'Remove',
+    })
+    if (!confirmed) return
+    try {
+      await removeFollower(person.id)
+      setFollows(await getUserFollows(profile.id))
+    } catch {
+      showError("That didn't work. Please try again.")
     }
   }
 
   async function handleDeleteGuide(guideId) {
-    if (!confirm('Delete this guide? This cannot be undone.')) return
+    if (!(await confirm({ title: 'Delete this guide?', text: "This can't be undone.", button: 'Delete' }))) return
     try {
       await deleteGuide(guideId)
       setGuides(prev => prev.filter(g => g.id !== guideId))
-    } catch (err) {
-      alert(err.message)
+      showMessage('Guide deleted')
+    } catch {
+      showError("The guide wasn't deleted. Please try again.")
+    }
+  }
+
+  async function handleUnpublishGuide(guideId) {
+    if (!(await confirm(UNPUBLISH_QUESTION))) return
+    try {
+      await unpublishGuide(guideId)
+      setGuides(prev => prev.map(g => (g.id === guideId ? { ...g, visibility: 'draft' } : g)))
+      showMessage('Guide moved to your drafts')
+    } catch {
+      showError("The guide wasn't unpublished. Please try again.")
     }
   }
 
@@ -175,6 +253,10 @@ function MyProfile({ onProfileUpdate }) {
     return acc
   }, {})
 
+  const { followers, following } = follows
+  const friends = following.filter(person => person.is_mutual)
+  const people = { friends, followers, following }
+
   const publishedGuides = guides.filter(g => g.visibility === 'public')
   const draftGuides = guides.filter(g => g.visibility === 'draft')
   const privateGuides = guides.filter(g => g.visibility === 'private')
@@ -191,21 +273,20 @@ function MyProfile({ onProfileUpdate }) {
         <div className="py-8 flex flex-wrap sm:flex-nowrap items-start gap-6">
           {/* Avatar */}
           <div className="shrink-0">
-            {profile.avatar_url ? (
-              <img
-                src={profile.avatar_url}
-                className="w-24 h-24 rounded-full object-cover ring-2 ring-purple-500"
-                alt={profile.username}
-              />
+            {editing ? (
+              <label htmlFor="avatar-file" className={`relative block rounded-full overflow-hidden ring-2 ring-purple-500 group ${uploading ? '' : 'cursor-pointer'}`}>
+                <Avatar url={editAvatarUrl} username={profile.username} className="w-24 h-24 text-3xl" />
+                <span className={`absolute inset-0 flex items-center justify-center text-xs text-white bg-black/60 transition-opacity ${uploading ? '' : 'opacity-0 group-hover:opacity-100'}`}>
+                  {uploading ? 'Uploading...' : 'Change'}
+                </span>
+              </label>
             ) : (
-              <div className="w-24 h-24 rounded-full bg-purple-900 flex items-center justify-center text-3xl font-bold text-white ring-2 ring-purple-500">
-                {profile.username?.[0]?.toUpperCase()}
-              </div>
+              <Avatar url={profile.avatar_url} username={profile.username} className="w-24 h-24 text-3xl ring-2 ring-purple-500" />
             )}
           </div>
 
           {/* Info or edit form */}
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             {editing ? (
               <form onSubmit={handleSave} className="space-y-3 max-w-md">
                 <div>
@@ -234,44 +315,20 @@ function MyProfile({ onProfileUpdate }) {
                     className="w-full px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
                   />
                 </div>
-                <div>
-                <label className="block text-xs text-zinc-400 mb-1">Avatar</label>
-                <div className="flex gap-2">
-                  <input
-                    value={editAvatarUrl}
-                    onChange={e => setEditAvatarUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="flex-1 px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                  />
-                  
-                  {/* Hidden File Input */}
-                  <input 
-                    type="file"
-                    ref={fileInputRef}
-                    onChange={handleAvatarUpload}
-                    accept="image/*"
-                    className="hidden"
-                  />
-                  
-                  {/* Upload Trigger Button */}
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current.click()}
-                    className="px-3 py-2 text-xs bg-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-600 transition-colors disabled:opacity-50"
-                  >
-                    {uploading ? '...' : 'Upload'}
-                  </button>
-                </div>
-                <p className="text-[10px] text-zinc-500 mt-1">Paste a URL or upload a file</p>
-              </div>
+                <AvatarUpload
+                  inputId="avatar-file"
+                  currentUrl={profile.avatar_url || ''}
+                  onChange={setEditAvatarUrl}
+                  uploading={uploading}
+                  setUploading={setUploading}
+                />
                 {saveError && (
                   <p className="text-red-400 text-sm">{saveError}</p>
                 )}
                 <div className="flex gap-3">
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || uploading}
                     className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
                   >
                     {saving ? 'Saving...' : 'Save'}
@@ -288,10 +345,13 @@ function MyProfile({ onProfileUpdate }) {
             ) : (
               <>
                 <div className="flex items-center gap-4 flex-wrap">
-                  <h1 className="text-2xl font-bold text-white">
+                  <h1 className="text-xl sm:text-2xl font-bold text-white wrap-anywhere">
                     {profile.display_name || profile.username}
                   </h1>
-                  <span className="text-zinc-500 text-sm">@{profile.username}</span>
+                  <span className="flex items-center gap-1.5 text-zinc-500 text-sm">
+                    @{profile.username}
+                    {profile.is_private && <LockIcon />}
+                  </span>
                   {profile.status && (
                     <span className="text-sm text-[#B68EDA] bg-purple-900/30 px-3 py-1 rounded-full">
                       {profile.status}
@@ -320,35 +380,33 @@ function MyProfile({ onProfileUpdate }) {
                     <span className="text-white font-bold">{playlists.length}</span>
                     <span className="text-zinc-500 ml-1">playlists</span>
                   </div>
-                  <div>
-                    <span className="text-white font-bold">{friends.length}</span>
-                    <span className="text-zinc-500 ml-1">friends</span>
-                  </div>
-                  <div>
-                    <span className="text-white font-bold">{following.length}</span>
-                    <span className="text-zinc-500 ml-1">following</span>
-                  </div>
+                  {Object.entries(people).map(([tab, list]) => (
+                    <button key={tab} onClick={() => setActiveTab(tab)} className="group cursor-pointer">
+                      <span className="text-white font-bold">{list.length}</span>
+                      <span className="text-zinc-500 group-hover:text-[#B68EDA] transition-colors ml-1">{tab}</span>
+                    </button>
+                  ))}
                 </div>
               </>
             )}
           </div>
 
-          {/* Edit button */}
           {!editing && (
-            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
+            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0 flex gap-2">
               <button
-                onClick={() => setEditing(true)}
-                className="px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
+                onClick={() => setSharing({})}
+                className="h-9 px-5 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors cursor-pointer"
               >
-                Edit Profile
+                Share
               </button>
+              <ProfileMenu onEdit={startEditing} onLogout={handleLogout} />
             </div>
           )}
         </div>
 
         {/* Tabs */}
         <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
-          {['catalog', 'reviews', 'guides', 'playlists', 'friends', 'following'].map(tab => (
+          {TABS.map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -359,6 +417,11 @@ function MyProfile({ onProfileUpdate }) {
               }`}
             >
               {tab}
+              {tab === 'followers' && requests.length > 0 && (
+                <span className="ml-1.5 text-xs bg-purple-700 text-white px-1.5 py-0.5 rounded-full normal-case">
+                  {requests.length} new
+                </span>
+              )}
               {tab === 'guides' && draftGuides.length > 0 && (
                 <span className="ml-1.5 text-xs bg-zinc-700 text-zinc-400 px-1.5 py-0.5 rounded-full">
                   {draftGuides.length} draft{draftGuides.length !== 1 ? 's' : ''}
@@ -391,29 +454,7 @@ function MyProfile({ onProfileUpdate }) {
                     {label} ({entries.length})
                   </h3>
                   <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-6 xl:grid-cols-8 gap-3">
-                    {entries.map(entry => (
-                      <div key={entry.id} className="relative group">
-                        <Link to={`/games/${entry.igdb_id}`}>
-                          {entry.cover_url ? (
-                            <img
-                              src={entry.cover_url}
-                              alt={entry.title}
-                              className="w-full aspect-[3/4] object-cover rounded-lg hover:opacity-80 transition-opacity"
-                            />
-                          ) : (
-                            <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
-                              {entry.title || entry.igdb_id}
-                            </div>
-                          )}
-                        </Link>
-                        <button
-                          onClick={() => handleRemoveFromCatalog(entry.igdb_id)}
-                          className="absolute top-1 right-1 w-5 h-5 bg-red-900/80 text-white rounded-full text-xs hidden group-hover:flex items-center justify-center"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
+                    {entries.map(entry => <CatalogCover key={entry.id} entry={entry} onEdit={setEditingEntry} />)}
                   </div>
                 </div>
               )
@@ -433,31 +474,7 @@ function MyProfile({ onProfileUpdate }) {
               <p className="text-zinc-500 text-sm">No reviews yet.</p>
             ) : (
               reviews.map(review => (
-                <div
-                  key={review.id}
-                  className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <Link
-                      to={`/games/${review.igdb_id}`}
-                      className="text-[#B68EDA] font-medium hover:underline"
-                    >
-                      {review.title || `Game #${review.igdb_id}`}
-                    </Link>
-                    {review.rating && (
-                      <span className="text-white font-bold">
-                        {review.rating}
-                        <span className="text-zinc-500 text-sm">/10</span>
-                      </span>
-                    )}
-                  </div>
-                  {review.body && (
-                    <p className="text-zinc-300 text-sm leading-relaxed">{review.body}</p>
-                  )}
-                  <p className="text-zinc-600 text-xs mt-2">
-                    {new Date(review.created_at).toLocaleDateString()}
-                  </p>
-                </div>
+                <ProfileReview key={review.id} review={review} onEdit={handleEditReview} onDelete={handleDeleteReview} onShare={() => setSharing({ reviewId: review.id })} />
               ))
             )}
           </div>
@@ -511,6 +528,7 @@ function MyProfile({ onProfileUpdate }) {
                       key={guide.id}
                       guide={guide}
                       isOwner
+                      onUnpublish={handleUnpublishGuide}
                       onDelete={handleDeleteGuide}
                     />
                   ))}
@@ -555,93 +573,109 @@ function MyProfile({ onProfileUpdate }) {
 
         {/* Playlists tab */}
         {activeTab === 'playlists' && (
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          {playlists.length === 0 ? (
-            <p className="text-zinc-500 text-sm col-span-3">No playlists yet.</p>
-          ) : (
-            playlists.map(playlist => (
-              <PlaylistCard key={playlist.id} playlist={playlist} />
-            ))
-          )}
-        </div>
-        )}
-
-        {/* Friends tab */}
-        {activeTab === 'friends' && (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            {friends.length === 0 ? (
-              <p className="text-zinc-500 text-sm col-span-3">
-                No friends yet. Follow someone and if they follow you back you'll be friends.
-              </p>
-            ) : (
-              friends.map(friend => (
-                <Link
-                  key={friend.id}
-                  to={`/users/${friend.id}`}
-                  className="bg-[#1a1025] rounded-xl p-4 border border-purple-900/30 hover:border-purple-500/50 transition-colors flex items-center gap-3"
-                >
-                  {friend.avatar_url ? (
-                    <img
-                      src={friend.avatar_url}
-                      className="w-10 h-10 rounded-full object-cover"
-                      alt={friend.username}
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-purple-900 flex items-center justify-center text-white font-bold">
-                      {friend.username?.[0]?.toUpperCase()}
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-white text-sm font-medium">
-                      {friend.display_name || friend.username}
-                    </p>
-                    {friend.status && (
-                      <p className="text-zinc-500 text-xs">{friend.status}</p>
-                    )}
-                  </div>
-                </Link>
-              ))
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">
+                Your Playlists ({playlists.length})
+              </h3>
+              <button
+                onClick={() => setCreatingPlaylist(true)}
+                className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors cursor-pointer"
+              >
+                New Playlist
+              </button>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+              {playlists.length === 0 ? (
+                <p className="text-zinc-500 text-sm col-span-full">No playlists yet.</p>
+              ) : (
+                playlists.map(playlist => (
+                  <PlaylistCard key={playlist.id} playlist={playlist} />
+                ))
+              )}
+            </div>
+            {creatingPlaylist && (
+              <NewPlaylistDialog onCreated={handlePlaylistCreated} onClose={() => setCreatingPlaylist(false)} />
             )}
           </div>
         )}
 
-        {/* Following tab */}
-        {activeTab === 'following' && (
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-            {following.length === 0 ? (
-              <p className="text-zinc-500 text-sm col-span-3">
-                Not following anyone yet.
-              </p>
-            ) : (
-              following.map(user => (
-                <Link
-                  key={user.id}
-                  to={`/users/${user.id}`}
-                  className="bg-[#1a1025] rounded-xl p-4 border border-purple-900/30 hover:border-purple-500/50 transition-colors flex items-center gap-3"
-                >
-                  {user.avatar_url ? (
-                    <img
-                      src={user.avatar_url}
-                      className="w-10 h-10 rounded-full object-cover"
-                      alt={user.username}
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-purple-900 flex items-center justify-center text-white font-bold">
-                      {user.username?.[0]?.toUpperCase()}
-                    </div>
+        {/* Friends, followers and following tabs */}
+        {people[activeTab] && (
+          <div className="space-y-6">
+            {activeTab === 'followers' && requests.length > 0 && (
+              <div className="pb-6 space-y-4 border-b border-purple-900/30">
+                <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">
+                  Follow requests ({requests.length})
+                </h3>
+                <UserList
+                  users={requests}
+                  renderActions={person => (
+                    <>
+                      <button type="button" onClick={() => handleRequest(person, true)} className={`${SMALL_BUTTON} text-white bg-purple-700 hover:bg-purple-800`}>
+                        Accept
+                      </button>
+                      <button type="button" onClick={() => handleRequest(person, false)} className={`${SMALL_BUTTON} text-zinc-300 bg-zinc-800 hover:bg-zinc-700`}>
+                        Decline
+                      </button>
+                    </>
                   )}
-                  <div>
-                    <p className="text-white text-sm font-medium">
-                      {user.display_name || user.username}
-                    </p>
-                    {user.status && (
-                      <p className="text-zinc-500 text-xs">{user.status}</p>
-                    )}
-                  </div>
-                </Link>
-              ))
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">
+                {activeTab} ({people[activeTab].length})
+              </h3>
+              <Link
+                to="/search?tab=people"
+                className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors"
+              >
+                Find people
+              </Link>
+            </div>
+            <UserList
+              users={people[activeTab]}
+              emptyText={EMPTY_PEOPLE[activeTab]}
+              renderActions={activeTab === 'followers' ? person => (
+                <button type="button" onClick={() => handleRemoveFollower(person)} className={`${SMALL_BUTTON} text-zinc-400 bg-zinc-800 hover:text-red-400 hover:bg-red-900/20`}>
+                  Remove follower
+                </button>
+              ) : undefined}
+            />
+            {activeTab === 'following' && (
+              <div className="pt-4 border-t border-purple-900/30">
+                <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">Your Feed</h3>
+                <p className="mt-1 mb-6 text-sm text-zinc-500">
+                  Your Feed shows posts about games that match these.
+                </p>
+                <FollowedTags />
+              </div>
             )}
           </div>
+        )}
+        {sharing && (
+          <ShareDialog
+            user={profile}
+            catalog={catalog}
+            reviews={reviews}
+            reviewId={sharing.reviewId}
+            onClose={() => setSharing(null)}
+          />
+        )}
+        {editingEntry && (
+          <CatalogDialog
+            entry={editingEntry}
+            onSaved={saved => {
+              setCatalog(prev => prev.map(e => (e.id === saved.id ? saved : e)))
+              setEditingEntry(null)
+            }}
+            onRemoved={removed => {
+              setCatalog(prev => prev.filter(e => e.id !== removed.id))
+              setEditingEntry(null)
+            }}
+            onClose={() => setEditingEntry(null)}
+          />
         )}
       </div>
     </div>
@@ -649,7 +683,7 @@ function MyProfile({ onProfileUpdate }) {
 }
 
 // Guide card component 
-function GuideCard({ guide, isOwner, onDelete }) {
+function GuideCard({ guide, isOwner, onUnpublish, onDelete }) {
   return (
     <div className="bg-[#1a1025] rounded-xl border border-purple-900/30 hover:border-purple-900/50 transition-colors overflow-hidden">
       <div className="flex items-start gap-4 p-4">
@@ -699,7 +733,7 @@ function GuideCard({ guide, isOwner, onDelete }) {
           )}
 
           {/* Stats and actions */}
-          <div className="flex items-center gap-4 mt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3">
             <span className="text-zinc-600 text-xs">
               {new Date(guide.updated_at || guide.created_at).toLocaleDateString()}
             </span>
@@ -715,19 +749,24 @@ function GuideCard({ guide, isOwner, onDelete }) {
             )}
 
             {isOwner && (
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex items-center gap-3 ml-auto">
                 <Link
                   to={`/guides/${guide.id}/edit`}
                   className="text-xs text-zinc-500 hover:text-[#B68EDA] transition-colors"
                 >
                   Edit
                 </Link>
-                {guide.visibility !== 'public' && (
-                  <span className="text-zinc-700">·</span>
+                {onUnpublish && (
+                  <button
+                    onClick={() => onUnpublish(guide.id)}
+                    className="text-xs text-zinc-500 hover:text-[#B68EDA] transition-colors cursor-pointer"
+                  >
+                    Unpublish
+                  </button>
                 )}
                 <button
                   onClick={() => onDelete(guide.id)}
-                  className="text-xs text-zinc-600 hover:text-red-400 transition-colors"
+                  className="text-xs text-zinc-500 hover:text-red-400 transition-colors cursor-pointer"
                 >
                   Delete
                 </button>

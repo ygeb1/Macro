@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import useGameSearch from '../useGameSearch'
+import { useGameSearch } from '../useSearch'
 import SearchIcon from './SearchIcon'
 
 const MIN_LENGTH = 2
@@ -14,7 +14,7 @@ function HeaderSearch({ className = '', dropdownClassName = 'inset-x-0' }) {
 
   const search = query.trim()
   const canSearch = search.length >= MIN_LENGTH
-  const { games, gamesFor, message } = useGameSearch(canSearch ? search : '')
+  const { results: games, resultsFor: gamesFor, message } = useGameSearch(canSearch ? search : '')
   // Keep the last results up while typing more of the same search
   const related = search.startsWith(gamesFor) || gamesFor.startsWith(search)
   const shown = gamesFor && related ? games.slice(0, MAX_RESULTS) : []
@@ -135,6 +135,15 @@ function HeaderSearch({ className = '', dropdownClassName = 'inset-x-0' }) {
               See all results for &quot;{search}&quot;
             </Link>
           )}
+          <Link
+            to={`/search?q=${encodeURIComponent(search)}&tab=people`}
+            tabIndex={-1}
+            onClick={close}
+            onMouseMove={() => setActiveId(null)}
+            className="block p-2 border-t border-purple-900/40 text-sm text-center truncate hover:text-white transition-colors"
+          >
+            Search people for &quot;{search}&quot;
+          </Link>
         </div>
       )}
     </form>

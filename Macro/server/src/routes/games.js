@@ -1,6 +1,7 @@
 import express from "express";
 import sql from "mssql";
 import { gamesContainer, getPool, optionalAuth } from "../index.js";
+import { canSee } from "../privacy.js";
 import { igdbQuery } from "../igdb.js";
 import { findGameIds, findNicknameIds } from "../gameSearch.js";
 
@@ -112,6 +113,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // GET /games/:id/reviews
+// The rating counts every review, also the ones the viewer can't see
 router.get("/:id/reviews", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
@@ -128,9 +130,13 @@ router.get("/:id/reviews", optionalAuth, async (req, res) => {
         FROM reviews r
         JOIN users u ON r.user_id = u.id
         WHERE r.igdb_id = @igdbId
+        AND ${canSee("u")}
         ORDER BY r.created_at DESC
       `);
-    res.json(result.recordset);
+    const rating = await pool.request()
+      .input("igdbId", sql.NVarChar, req.params.id)
+      .query("SELECT AVG(CAST(rating AS FLOAT)) as average, COUNT(*) as total FROM reviews WHERE igdb_id = @igdbId");
+    res.json({ reviews: result.recordset, ...rating.recordset[0] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

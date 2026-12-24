@@ -1,125 +1,87 @@
 import { useState, useRef } from 'react'
-import { uploadImage, updateMe } from '../api'
+import { uploadImage } from '../api'
 
-function AvatarUpload({ currentAvatarUrl, onSuccess }) {
-  const [uploading, setUploading] = useState(false)
-  const [preview, setPreview] = useState(null)
-  const [error, setError] = useState('')
+const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+const MAX_SIZE = 5 * 1024 * 1024
+
+const LINK_BUTTON = 'text-xs text-zinc-400 underline underline-offset-2 hover:text-[#B68EDA] transition-colors cursor-pointer'
+
+function AvatarUpload({ inputId, currentUrl, onChange, uploading, setUploading }) {
   const inputRef = useRef(null)
+  const [usingLink, setUsingLink] = useState(false)
+  const [link, setLink] = useState('')
+  const [error, setError] = useState('')
 
-  function handleFileSelect(e) {
+  async function handleFile(e) {
     const file = e.target.files[0]
+    e.target.value = ''
     if (!file) return
+    if (!TYPES.includes(file.type)) return setError('Choose a JPEG, PNG, WebP or GIF image')
+    if (file.size > MAX_SIZE) return setError('Your picture must be under 5MB')
 
-    // validate on client side too
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Please select a JPEG, PNG, or WebP image')
-      return
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      setError('Image must be under 10MB')
-      return
-    }
-
-    // show preview immediately
-    const reader = new FileReader()
-    reader.onload = e => setPreview(e.target.result)
-    reader.readAsDataURL(file)
-
-    handleUpload(file)
-  }
-
-  async function handleUpload(file) {
-    setUploading(true)
     setError('')
+    setUploading(true)
     try {
-      const processedUrl = await uploadImage(file, 'avatar')
-
-      // poll until the processed image is available
-      // the Function takes a few seconds to process
-      await pollForImage(processedUrl)
-
-      // save the URL to the user's profile
-      await updateMe({ avatarUrl: processedUrl })
-      onSuccess(processedUrl)
-    } catch (err) {
-      setError(err.message)
-      setPreview(null)
+      onChange(await uploadImage(file, 'avatar'))
+      setUsingLink(false)
+      setLink('')
+    } catch {
+      setError('Upload failed. Please try again.')
     } finally {
       setUploading(false)
     }
   }
 
-  async function pollForImage(url, attempts = 10, delay = 1500) {
-    for (let i = 0; i < attempts; i++) {
-      try {
-        const res = await fetch(url, { method: "HEAD" })
-        if (res.ok) return
-      } catch {error}
-      await new Promise(r => setTimeout(r, delay))
-    }
-    throw new Error("Image processing timed out — try again")
+  function handleLink(value) {
+    setLink(value)
+    onChange(value.trim() || currentUrl)
   }
 
-  const displayUrl = preview || currentAvatarUrl
+  function toggleLink() {
+    if (usingLink && link) handleLink('')
+    setUsingLink(!usingLink)
+    setError('')
+  }
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      <div
-        className="relative cursor-pointer group"
-        onClick={() => !uploading && inputRef.current?.click()}
-      >
-        {displayUrl ? (
-          <img
-            src={displayUrl}
-            className="w-24 h-24 rounded-full object-cover ring-2 ring-purple-500"
-            alt="Avatar"
-          />
-        ) : (
-          <div className="w-24 h-24 rounded-full bg-purple-900 flex items-center justify-center text-3xl font-bold text-white ring-2 ring-purple-500">
-            ?
-          </div>
-        )}
-
-        {/* Overlay */}
-        <div className={`absolute inset-0 rounded-full flex items-center justify-center transition-opacity ${
-          uploading
-            ? 'bg-black/60'
-            : 'bg-black/0 group-hover:bg-black/50 opacity-0 group-hover:opacity-100'
-        }`}>
-          {uploading ? (
-            <div className="text-white text-xs text-center px-2">
-              Processing...
-            </div>
-          ) : (
-            <div className="text-white text-xs text-center px-2">
-              Change photo
-            </div>
-          )}
-        </div>
-      </div>
-
+    <div>
+      <span className="block text-xs text-zinc-400 mb-1">Profile picture</span>
       <input
         ref={inputRef}
+        id={inputId}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
-        onChange={handleFileSelect}
+        accept={TYPES.join(',')}
+        onChange={handleFile}
+        disabled={uploading}
         className="hidden"
       />
-
-      {error && (
-        <p className="text-red-400 text-xs text-center">{error}</p>
-      )}
-
-      {!uploading && (
+      {usingLink ? (
+        <input
+          type="url"
+          value={link}
+          onChange={e => handleLink(e.target.value)}
+          placeholder="https://..."
+          aria-label="Picture link"
+          autoFocus
+          className="w-full px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
+        />
+      ) : (
         <button
-          onClick={() => inputRef.current?.click()}
-          className="text-xs text-zinc-500 hover:text-[#B68EDA] transition-colors"
+          type="button"
+          disabled={uploading}
+          onClick={() => inputRef.current.click()}
+          className="w-full px-3 py-2 text-sm text-[#B68EDA] bg-purple-500/10 border border-dashed border-purple-500/40 rounded-lg hover:bg-purple-500/20 hover:text-white transition-colors disabled:opacity-50 cursor-pointer"
         >
-          Upload photo
+          {uploading ? 'Uploading...' : 'Upload a picture'}
         </button>
       )}
+      <div className="flex justify-between gap-3 mt-1.5">
+        <span className="text-xs text-zinc-500">{usingLink ? '' : 'Up to 5MB'}</span>
+        <button type="button" disabled={uploading} onClick={toggleLink} className={LINK_BUTTON}>
+          {usingLink ? 'Upload a picture instead' : 'Use a link instead'}
+        </button>
+      </div>
+      {error && <p role="alert" className="text-red-400 text-xs mt-1">{error}</p>}
     </div>
   )
 }

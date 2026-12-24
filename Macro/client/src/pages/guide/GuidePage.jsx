@@ -6,6 +6,8 @@ import NotFound from '../../components/NotFound'
 import PostText from '../../components/PostText'
 import { useMessages } from '../../components/messagesContext'
 import { useLogin } from '../../components/useLogin'
+import { GuideChapters, GuideIntro } from './GuideContent'
+import { chapterName } from './guideBlocks'
 
 import {
   getGuide,
@@ -16,126 +18,6 @@ import {
   updateGuideComment,
   deleteGuideComment,
 } from '../../api'
-
-// Block renderer 
-function Block({ block }) {
-  const CALLOUT_STYLES = {
-    tip: 'bg-green-900/20 border-green-700/40 text-green-300',
-    warning: 'bg-yellow-900/20 border-yellow-700/40 text-yellow-300',
-    note: 'bg-blue-900/20 border-blue-700/40 text-blue-300',
-    important: 'bg-red-900/20 border-red-700/40 text-red-300',
-  }
-
-  switch (block.type) {
-    case 'paragraph':
-      return (
-        <p className="text-zinc-300 leading-relaxed">
-          {block.content}
-        </p>
-      )
-
-    case 'heading':
-      if (block.level === 2) {
-        return (
-          <h2 className="text-xl font-bold text-white mt-6 mb-2">
-            {block.content}
-          </h2>
-        )
-      }
-      return (
-        <h3 className="text-lg font-semibold text-white mt-4 mb-2">
-          {block.content}
-        </h3>
-      )
-
-    case 'image':
-      return (
-        <figure className="my-4">
-          <img
-            src={block.url}
-            alt={block.caption || ''}
-            className="w-full rounded-xl"
-          />
-          {block.caption && (
-            <figcaption className="text-zinc-500 text-sm text-center mt-2">
-              {block.caption}
-            </figcaption>
-          )}
-        </figure>
-      )
-
-    case 'video':
-      return (
-        <figure className="my-4">
-          <div className="relative aspect-video rounded-xl overflow-hidden bg-black">
-            {block.source === 'youtube' && (
-              <iframe
-                src={`https://www.youtube.com/embed/${block.videoId}`}
-                className="w-full h-full"
-                allowFullScreen
-                title={block.caption || 'Video'}
-              />
-            )}
-            {block.source === 'twitch' && (
-              <iframe
-                src={`https://clips.twitch.tv/embed?clip=${block.videoId}&parent=${window.location.hostname}`}
-                className="w-full h-full"
-                allowFullScreen
-                title={block.caption || 'Twitch clip'}
-              />
-            )}
-            {block.source === 'streamable' && (
-              <iframe
-                src={`https://streamable.com/e/${block.videoId}`}
-                className="w-full h-full"
-                allowFullScreen
-                title={block.caption || 'Video'}
-              />
-            )}
-          </div>
-          {block.caption && (
-            <figcaption className="text-zinc-500 text-sm text-center mt-2">
-              {block.caption}
-            </figcaption>
-          )}
-        </figure>
-      )
-
-    case 'tip':
-      return (
-        <div className={`border rounded-xl px-4 py-3 my-3 text-sm ${CALLOUT_STYLES[block.variant || 'tip']}`}>
-          <span className="font-semibold capitalize mr-2">
-            {block.variant || 'tip'}:
-          </span>
-          {block.content}
-        </div>
-      )
-
-    case 'ordered_list':
-      return (
-        <ol className="list-decimal list-inside text-zinc-300 space-y-1 my-2">
-          {(block.items || []).map((item, i) => (
-            <li key={i}>{item}</li>
-          ))}
-        </ol>
-      )
-
-    case 'unordered_list':
-      return (
-        <ul className="list-disc list-inside text-zinc-300 space-y-1 my-2">
-          {(block.items || []).map((item, i) => (
-            <li key={i}>{item}</li>
-          ))}
-        </ul>
-      )
-
-    case 'divider':
-      return <hr className="border-purple-900/30 my-6" />
-
-    default:
-      return null
-  }
-}
 
 // Comment 
 function Comment({ comment, user, allComments, onReply, onEdit, onDelete, depth = 0 }) {
@@ -369,14 +251,17 @@ function Guide({ id, user, sqlUser }) {
                 {guide.chapters.map((chapter, i) => (
                   <button
                     key={chapter.id}
-                    onClick={() => setActiveChapter(i)}
+                    onClick={() => {
+                      setActiveChapter(i)
+                      document.getElementById(`chapter-${i}`).scrollIntoView({ behavior: 'smooth' })
+                    }}
                     className={`w-full text-left text-sm px-3 py-2 rounded-lg transition-colors ${
                       activeChapter === i
                         ? 'bg-purple-900/30 text-[#B68EDA]'
                         : 'text-zinc-500 hover:text-zinc-300'
                     }`}
                   >
-                    {chapter.title}
+                    {chapterName(chapter, i)}
                   </button>
                 ))}
               </nav>
@@ -389,19 +274,7 @@ function Guide({ id, user, sqlUser }) {
 
           {/* Guide header */}
           <div className="mb-8">
-            <div className="flex items-center gap-2 text-sm text-zinc-500 mb-3">
-              <Link to={`/games/${guide.igdb_id}`} className="text-[#B68EDA] hover:underline">
-                {guide.game_title}
-              </Link>
-              <span>•</span>
-              <span>Guide</span>
-            </div>
-
-            <h1 className="text-3xl font-bold text-white mb-3">{guide.title}</h1>
-
-            {guide.summary && (
-              <p className="text-zinc-400 text-lg leading-relaxed mb-4">{guide.summary}</p>
-            )}
+            <GuideIntro igdbId={guide.igdb_id} gameTitle={guide.game_title} title={guide.title} summary={guide.summary} />
 
             <div className="flex items-center gap-4 flex-wrap">
               <Link
@@ -447,18 +320,7 @@ function Guide({ id, user, sqlUser }) {
           )}
 
           {/* Chapters */}
-          {guide.chapters?.map((chapter, i) => (
-            <section key={chapter.id} id={`chapter-${i}`} className="mb-10">
-              <h2 className="text-2xl font-bold text-white mb-4 pb-2 border-b border-purple-900/30">
-                {chapter.title}
-              </h2>
-              <div className="space-y-4">
-                {chapter.blocks.map(block => (
-                  <Block key={block.id} block={block} />
-                ))}
-              </div>
-            </section>
-          ))}
+          <GuideChapters chapters={guide.chapters} />
 
           {/* Like */}
           <div className="flex items-center gap-4 py-6 border-t border-purple-900/30 mt-8">

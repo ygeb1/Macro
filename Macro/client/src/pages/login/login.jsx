@@ -1,9 +1,11 @@
 import '../../index.css'
 import { useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { login, register, resetPassword } from '../../auth'
 
 function Login() {
-  const [mode, setMode] = useState('register')
+  const { state } = useLocation()
+  const [mode, setMode] = useState(state?.mode || 'register')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -222,6 +224,11 @@ function Login() {
             >
               {isLogin ? 'Register' : 'Login'}
             </button>
+          </div>
+          <div className="mt-2 text-sm text-center">
+            <Link to="/dashboard" className="text-zinc-400 hover:text-white transition-colors">
+              Browse without an account
+            </Link>
           </div>
         </div>
       </form>

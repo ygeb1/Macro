@@ -4,6 +4,7 @@ import { heroImg, defaultProfile } from '../../assets/assets.js'
 import { useNavigate } from 'react-router-dom';
 import { logout } from '../../auth'
 import { Link } from 'react-router-dom';
+import { useLogin } from '../useLogin'
 import HeaderSearch from './HeaderSearch'
 import SearchIcon from './SearchIcon'
 import {
@@ -22,6 +23,7 @@ const BAR_STYLE = 'bg-linear-to-br from-[#1f152e]/40 to-[#8726B7]/1 border borde
 
 function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
   const nav = useNavigate();
+  const { loginLink } = useLogin()
   const [menuOpen, setMenuOpen] = useState(false)
 
   async function handleLogout() {
@@ -97,7 +99,7 @@ function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
               </MenuList>
             </Menu>
           ) : (
-            <Link to="/login" className={`${ACCOUNT_BUTTON} px-5 py-2.5 text-white bg-purple-700 border-purple-500/50 hover:bg-purple-800`}>
+            <Link {...loginLink} className={`${ACCOUNT_BUTTON} px-5 py-2.5 text-white bg-purple-700 border-purple-500/50 hover:bg-purple-800`}>
               Log in
             </Link>
           )}

@@ -20,15 +20,11 @@ import {
 } from '../../api'
 import Header from '../../components/header/header'
 import RatingPicker from '../../components/RatingPicker'
+import LoginPrompt from '../../components/LoginPrompt'
+import { useLogin } from '../../components/useLogin'
+import { CATALOG_STATUSES } from '../../catalogStatuses'
 
 // Constants 
-const CATALOG_STATUSES = [
-  { value: 'playing', label: 'Playing' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'dropped', label: 'Dropped' },
-  { value: 'want_to_play', label: 'Want to Play' },
-]
-
 const STATUS_CODES = {
   0: 'Released',
   2: 'Alpha',
@@ -88,7 +84,7 @@ function TagButton({ label, following, onClick, variant = 'purple' }) {
 }
 
 // Review card, highlighted when opened from the feed
-function ReviewCard({ review, currentUserId, onLike, linked, linkedReplyId }) {
+function ReviewCard({ review, signedIn, currentUserId, onLike, linked, linkedReplyId }) {
   const [showReplies, setShowReplies] = useState(false)
   const [replies, setReplies] = useState([])
   const [replyBody, setReplyBody] = useState('')
@@ -96,6 +92,7 @@ function ReviewCard({ review, currentUserId, onLike, linked, linkedReplyId }) {
   const [liked, setLiked] = useState(Boolean(review.liked_by_me))
   const [submittingLike, setSubmittingLike] = useState(false)
   const [likeCount, setLikeCount] = useState(review.like_count || 0)
+  const { goToLogin } = useLogin()
   const cardRef = useRef(null)
   const linkedReplyRef = useRef(null)
 
@@ -122,6 +119,7 @@ function ReviewCard({ review, currentUserId, onLike, linked, linkedReplyId }) {
   }, [linkedReplyShown])
 
   async function handleLike() {
+    if (!signedIn) return goToLogin()
     if (!currentUserId) return
     setSubmittingLike(true)
     const result = await onLike(review.id)
@@ -262,6 +260,7 @@ function ReviewCard({ review, currentUserId, onLike, linked, linkedReplyId }) {
 function Game({ user, sqlUser }) {
   const { id } = useParams()
   const [searchParams] = useSearchParams()
+  const { goToLogin } = useLogin()
 
   // Core data
   const [game, setGame] = useState(null)
@@ -308,29 +307,19 @@ function Game({ user, sqlUser }) {
         setGuides(guidesData)
 
 
+        if (!user) return
         try {
           const me = await getMe()
           setCurrentUser(me)
-          const [myPlaylists, myTagFollows] = await Promise.all([
+          const [myPlaylists, myTagFollows, catalog] = await Promise.all([
             getPlaylists(me.id),
             getTagFollows(),
+            getUserCatalog(me.id),
           ])
           setPlaylists(myPlaylists)
           setTagFollows(myTagFollows)
-        } catch {
-          //
-        }
-
-        try {
-          const me = await getMe()
-          setCurrentUser(me)
-          const myPlaylists = await getPlaylists(me.id)
-          setPlaylists(myPlaylists)
-          const myTagFollows = await getTagFollows()
-          setTagFollows(myTagFollows)
 
           // check if game is in catalog
-          const catalog = await getUserCatalog(me.id)
           const entry = catalog.find(e => e.igdb_id === id)
           if (entry) {
             setCatalogEntry(entry)
@@ -345,7 +334,7 @@ function Game({ user, sqlUser }) {
       }
     }
     load()
-  }, [id])
+  }, [id, user])
 
   // Tag follow helpers 
   function isFollowing(tagType, tagId) {
@@ -355,6 +344,7 @@ function Game({ user, sqlUser }) {
   }
 
   async function handleTagFollow(tagType, tagId, tagName) {
+    if (!user) return goToLogin()
     if (!currentUser) return
     const sid = String(tagId)
     try {
@@ -597,54 +587,59 @@ function Game({ user, sqlUser }) {
             )}
 
             {/* Action buttons */}
-            {currentUser && (
-              <div className="flex gap-3 mt-2 flex-wrap">
-                <select
-                  value={catalogStatus}
-                  onChange={e => setCatalogStatus(e.target.value)}
-                  className="px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                >
-                  <option value="">Add to catalog...</option>
-                  {CATALOG_STATUSES.map(s => (
-                    <option key={s.value} value={s.value}>{s.label}</option>
-                  ))}
-                </select>
-                <button
-                  onClick={handleAddToCatalog}
-                  disabled={!catalogStatus || addingToCatalog}
-                  className="px-4 py-2 text-sm bg-purple-700 text-white rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
-                >
-                  {addingToCatalog
-                    ? 'Saving...'
-                    : catalogEntry
-                    ? 'Update status'
-                    : 'Add to catalog'}
-                </button>
-                <button
-                  onClick={() => setShowPlaylistModal(true)}
-                  className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
-                >
-                  + Playlist
-                </button>
-                <Link
-                  to={`/guides/new?igdbId=${id}&gameTitle=${encodeURIComponent(game.title)}&gameCoverUrl=${encodeURIComponent(game.cover_url || '')}`}
-                  className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
-                >
-                  Write Guide
-                </Link>
-                {game.websites?.map(w => (
-                  <a
-                    key={w.type}
-                    href={w.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors capitalize"
-                  >
-                    {w.type}
-                  </a>
-                ))}
-              </div>
+            {!user && (
+              <LoginPrompt>to add this game to your catalog or a playlist.</LoginPrompt>
             )}
+            <div className="flex gap-3 mt-2 flex-wrap empty:hidden">
+              {currentUser && (
+                <>
+                  <select
+                    value={catalogStatus}
+                    onChange={e => setCatalogStatus(e.target.value)}
+                    className="px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="">Add to catalog...</option>
+                    {CATALOG_STATUSES.map(s => (
+                      <option key={s.value} value={s.value}>{s.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={handleAddToCatalog}
+                    disabled={!catalogStatus || addingToCatalog}
+                    className="px-4 py-2 text-sm bg-purple-700 text-white rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
+                  >
+                    {addingToCatalog
+                      ? 'Saving...'
+                      : catalogEntry
+                      ? 'Update status'
+                      : 'Add to catalog'}
+                  </button>
+                  <button
+                    onClick={() => setShowPlaylistModal(true)}
+                    className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
+                  >
+                    + Playlist
+                  </button>
+                  <Link
+                    to={`/guides/new?igdbId=${id}&gameTitle=${encodeURIComponent(game.title)}&gameCoverUrl=${encodeURIComponent(game.cover_url || '')}`}
+                    className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
+                  >
+                    Write Guide
+                  </Link>
+                </>
+              )}
+              {game.websites?.map(w => (
+                <a
+                  key={w.type}
+                  href={w.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors capitalize"
+                >
+                  {w.type}
+                </a>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -829,6 +824,10 @@ function Game({ user, sqlUser }) {
             </div>
           )}
 
+          {!user && (
+            <LoginPrompt>to write a review.</LoginPrompt>
+          )}
+
           {/* Write a review */}
           {currentUser && (
             <div>
@@ -873,6 +872,7 @@ function Game({ user, sqlUser }) {
                   <ReviewCard
                     key={review.id}
                     review={review}
+                    signedIn={Boolean(user)}
                     currentUserId={currentUser?.id}
                     onLike={handleLikeReview}
                     linked={review.id === searchParams.get('review')}

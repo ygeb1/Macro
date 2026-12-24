@@ -38,6 +38,7 @@ function FeedItem({ item }) {
       case 'reply': return gameTitle ? 'replied to a review of' : 'replied to a review'
       case 'guide_publish': return 'published a guide for'
       case 'playlist_create': return 'created a playlist'
+      case 'playlist_update': return 'added games to a playlist'
       default: return 'did something with'
     }
   }
@@ -154,8 +155,8 @@ function FeedItem({ item }) {
         </div>
       )}
 
-      {/* Playlist create */}
-      {type === 'playlist_create' && playlist_title && (
+      {/* Playlist */}
+      {playlist_title && (
         <div className="ml-12 mt-2">
           <Link
             to={`/playlists/${playlist_id}`}
@@ -163,14 +164,13 @@ function FeedItem({ item }) {
           >
             {/* Mini cover grid */}
             {playlist_cover_previews?.length > 0 && (
-              <div className="flex h-10 w-28 shrink-0 rounded overflow-hidden">
+              <div className="flex h-16 shrink-0 rounded overflow-hidden">
                 {playlist_cover_previews.slice(0, 4).map((url, i) => (
                   <img
                     key={i}
                     src={url}
                     alt=""
-                    className="flex-1 object-cover opacity-70"
-                    style={{ minWidth: 0 }}
+                    className="w-10 sm:w-12 object-cover opacity-80 group-hover:opacity-100 transition-opacity"
                   />
                 ))}
               </div>

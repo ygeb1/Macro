@@ -14,6 +14,7 @@ import {
 } from '../../api'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
+import { useLogin } from '../../components/useLogin'
 import GenreGraph from '../../components/genregraph/GenreGraph'
 import UserList from '../../components/UserList'
 
@@ -32,6 +33,7 @@ const EMPTY_PEOPLE = {
 
 function UserProfile({ id, user: currentUser, sqlUser }) {
   const nav = useNavigate();
+  const { goToLogin } = useLogin()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
@@ -86,7 +88,8 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
   }, [id, currentUser])
 
   async function handleFollowToggle() {
-    if (!currentUser || followLoading) return
+    if (!currentUser) return goToLogin()
+    if (followLoading) return
     setFollowLoading(true)
     try {
       if (followStatus.is_following) {
@@ -214,36 +217,34 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
           </div>
 
           {/* Edit or follow button */}
-          {currentUser && (
-            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
-              {isOwnProfile ? (
-                <Link
-                  to="/profile"
-                  className="inline-block px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
-                >
-                  Edit Profile
-                </Link>
-              ) : (
-                <button
-                  onClick={handleFollowToggle}
-                  disabled={followLoading}
-                  className={`px-4 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 ${
-                    followStatus.is_following
-                      ? 'text-zinc-400 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700'
-                      : 'text-white bg-purple-700 hover:bg-purple-800'
-                  }`}
-                >
-                  {followLoading
-                    ? '...'
-                    : followStatus.is_following
-                    ? 'Unfollow'
-                    : followStatus.follows_you
-                    ? 'Follow back'
-                    : 'Follow'}
-                </button>
-              )}
-            </div>
-          )}
+          <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0">
+            {isOwnProfile ? (
+              <Link
+                to="/profile"
+                className="inline-block px-4 py-2 text-sm text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors"
+              >
+                Edit Profile
+              </Link>
+            ) : (
+              <button
+                onClick={handleFollowToggle}
+                disabled={followLoading}
+                className={`px-4 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 ${
+                  followStatus.is_following
+                    ? 'text-zinc-400 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700'
+                    : 'text-white bg-purple-700 hover:bg-purple-800'
+                }`}
+              >
+                {followLoading
+                  ? '...'
+                  : followStatus.is_following
+                  ? 'Unfollow'
+                  : followStatus.follows_you
+                  ? 'Follow back'
+                  : 'Follow'}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Tabs */}

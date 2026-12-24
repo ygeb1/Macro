@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { createBrowserRouter, RouterProvider, Routes, Route, Link, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Login from './pages/login/login.jsx'
 import UserProfile from './pages/profile/UserProfile.jsx'
 import MyProfile from './pages/profile/MyProfile.jsx'
@@ -18,7 +18,15 @@ import { getMe, registerUser } from './api'
 
 
 
+// Visitors come back to this page after logging in
+function RequireLogin({ user, children }) {
+  const { pathname, search } = useLocation()
+  if (user) return children
+  return <Navigate to="/login" state={{ from: pathname + search, mode: 'login' }} replace />
+}
+
 function App() {
+  const location = useLocation()
   const [user, setUser] = useState(null)
   const [sqlUser, setSqlUser] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -83,35 +91,31 @@ function App() {
 
           <Route path="/guides/:id" element={<GuidePage user={user} sqlUser={sqlUser}/>} />
           <Route path="/guides/:id/edit" element={
-            user ? <GuideEditor user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
+            <RequireLogin user={user}><GuideEditor user={user} sqlUser={sqlUser}/></RequireLogin>
           } />
           <Route path="/guides/new" element={
-            user ? <GuideEditor user={user} sqlUser={sqlUser}/> : <Navigate to="/login" replace />
+            <RequireLogin user={user}><GuideEditor user={user} sqlUser={sqlUser}/></RequireLogin>
           } />
 
           <Route path="/playlists/:id" element={<PlaylistPage user={user} sqlUser={sqlUser} />} />
           <Route path="/playlists/:id/edit" element={
-            user ? <PlaylistEditPage user={user} sqlUser={sqlUser} /> : <Navigate to="/login" replace />
+            <RequireLogin user={user}><PlaylistEditPage user={user} sqlUser={sqlUser} /></RequireLogin>
           } />
 
 
           <Route path="/profile" element={
-            user ? <MyProfile onProfileUpdate={setSqlUser} /> : <Navigate to="/login" replace />
+            <RequireLogin user={user}><MyProfile onProfileUpdate={setSqlUser} /></RequireLogin>
           } />
           <Route path="/settings" element={
-            user ? <Settings user={user} sqlUser={sqlUser} onProfileUpdate={setSqlUser} /> : <Navigate to="/login" replace />
+            <RequireLogin user={user}><Settings user={user} sqlUser={sqlUser} onProfileUpdate={setSqlUser} /></RequireLogin>
           } />
           
-          <Route path="/" element={
-            user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />
-          }/>
-          <Route path="/dashboard" element={
-            user ? <Dashboard user={user} sqlUser={sqlUser} /> : <Navigate to="/login" replace />
-          } />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/dashboard" element={<Dashboard user={user} sqlUser={sqlUser} />} />
           <Route path="/games/:id" element={<Game user={user} sqlUser={sqlUser}/>} />
           <Route path="/search" element={<Search user={user} sqlUser={sqlUser} />} />
           <Route path="/login" element={
-            user ? <Navigate to="/dashboard" replace /> : <Login />
+            user ? <Navigate to={location.state?.from || '/dashboard'} replace /> : <Login />
           }/>
         </Routes>
     </div>

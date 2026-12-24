@@ -1,6 +1,6 @@
 import express from "express";
 import sql from "mssql";
-import { getPool, requireAuth, gamesContainer } from "../index.js";
+import { getPool, requireAuth, optionalAuth, gamesContainer } from "../index.js";
 import { igdbQuery } from "../igdb.js";
 
 const router = express.Router();
@@ -10,6 +10,9 @@ const TRENDING_PAGE_SIZE = 24; // games per page
 const UPCOMING_LIMIT = 24; // games in the upcoming carousel
 const CAROUSEL_ACTIVITY_LIMIT = 10; // feed items under each home carousel
 const ACTIVITY_PER_GAME = 3; // feed items per game before filling up
+const POPULAR_PLAYLISTS = 6; // playlists on the home page
+const POPULAR_PLAYLIST_GAMES = 2; // games a playlist needs to be there
+const MAX_PLAYLIST_TAGS = 120; // fits the database column
 
 // Helper: get user id from firebase uid 
 async function getUserId(pool, firebaseUid) {
@@ -54,6 +57,27 @@ const VISIBLE_ITEMS = `
         (al.type != 'like' OR r.id IS NOT NULL)
         AND (al.type != 'reply' OR rep.id IS NOT NULL)
         AND (al.type != 'guide_publish' OR g.visibility = 'public')`;
+const PLAYLIST_COLUMNS = `
+          p.title as playlist_title,
+          p.id as playlist_id,
+          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
+          (
+            SELECT TOP 4 cover_url
+            FROM playlist_games
+            WHERE playlist_id = p.id
+            AND cover_url IS NOT NULL
+            ORDER BY position ASC
+            FOR JSON PATH
+          ) as playlist_cover_previews_json`;
+const VISIBLE_PLAYLISTS = `
+        (al.playlist_id IS NULL OR p.visibility = 'public')`;
+
+function withCoverPreviews({ playlist_cover_previews_json: json, ...item }) {
+  return {
+    ...item,
+    playlist_cover_previews: json ? JSON.parse(json).map(c => c.cover_url) : [],
+  };
+}
 
 // Helper: log activity 
 export async function logActivity(pool, {
@@ -87,6 +111,83 @@ export async function logActivity(pool, {
         @gameTitle, @gameCoverUrl
       )
     `);
+}
+
+// Helper: keep the one feed item a playlist has up to date
+// Adding games moves it back to the top once a day
+export async function updatePlaylistActivity(pool, playlistId, { gameAdded }) {
+  try {
+    const { recordset } = await pool.request()
+      .input("playlistId", sql.UniqueIdentifier, playlistId)
+      .query("SELECT DISTINCT igdb_id FROM playlist_games WHERE playlist_id = @playlistId");
+    if (recordset.length === 0) {
+      await pool.request()
+        .input("playlistId", sql.UniqueIdentifier, playlistId)
+        .query("DELETE FROM activity_log WHERE playlist_id = @playlistId");
+      return;
+    }
+
+    const { resources: games } = await gamesContainer.items
+      .query({
+        query: `SELECT c.genres, c.platforms, c.themes FROM c WHERE c.igdb_id IN (${recordset.map((_, i) => `@id${i}`).join(",")})`,
+        parameters: recordset.map((row, i) => ({ name: `@id${i}`, value: row.igdb_id })),
+      })
+      .fetchAll();
+    const tags = field =>
+      [...new Set(games.flatMap(game => game[field]?.map(tag => tag.id) || []))]
+        .slice(0, MAX_PLAYLIST_TAGS)
+        .join(",") || null;
+
+    await pool.request()
+      .input("playlistId", sql.UniqueIdentifier, playlistId)
+      .input("gameAdded", sql.Bit, gameAdded)
+      .input("genres", sql.NVarChar, tags("genres"))
+      .input("platforms", sql.NVarChar, tags("platforms"))
+      .input("themes", sql.NVarChar, tags("themes"))
+      .query(`
+        DECLARE @yesterday DATETIME2 = DATEADD(day, -1, GETUTCDATE());
+
+        UPDATE activity_log
+        SET game_genres = @genres, game_platforms = @platforms, game_themes = @themes,
+            type = CASE WHEN @gameAdded = 1 AND created_at < @yesterday THEN 'playlist_update' ELSE type END,
+            created_at = CASE WHEN @gameAdded = 1 AND created_at < @yesterday THEN GETUTCDATE() ELSE created_at END
+        WHERE playlist_id = @playlistId;
+
+        IF @@ROWCOUNT = 0 AND @gameAdded = 1
+        INSERT INTO activity_log (user_id, type, playlist_id, game_genres, game_platforms, game_themes)
+        SELECT user_id,
+          CASE WHEN created_at < @yesterday THEN 'playlist_update' ELSE 'playlist_create' END,
+          id, @genres, @platforms, @themes
+        FROM playlists WHERE id = @playlistId;
+      `);
+  } catch (err) {
+    console.error("Playlist activity failed:", err.message);
+  }
+}
+
+// Helper: the most liked public playlists
+async function getPopularPlaylists(pool) {
+  const { recordset } = await pool.request().query(`
+        SELECT TOP ${POPULAR_PLAYLISTS} p.id, p.title, p.description, u.username, u.display_name,
+          (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count,
+          ${PLAYLIST_COLUMNS}
+        FROM playlists p
+        JOIN users u ON p.user_id = u.id
+        WHERE p.visibility = 'public'
+        AND (SELECT COUNT(DISTINCT igdb_id) FROM playlist_games WHERE playlist_id = p.id) >= ${POPULAR_PLAYLIST_GAMES}
+        ORDER BY like_count DESC,
+          (SELECT MAX(added_at) FROM playlist_games WHERE playlist_id = p.id) DESC
+      `);
+  return recordset.map(withCoverPreviews).map(p => ({
+    id: p.id,
+    title: p.title,
+    description: p.description,
+    username: p.username,
+    display_name: p.display_name,
+    like_count: p.like_count,
+    game_count: p.playlist_game_count,
+    cover_previews: p.playlist_cover_previews,
+  }));
 }
 
 // Helper: latest activity on the given games
@@ -157,7 +258,6 @@ router.get("/friends", requireAuth, async (req, res) => {
           al.igdb_id,
           al.review_id,
           al.reply_id,
-          al.playlist_id,
           al.guide_id,
           al.created_at,
           u.id as actor_id,
@@ -171,21 +271,11 @@ router.get("/friends", requireAuth, async (req, res) => {
           g.game_cover_url as guide_game_cover,
           ce.title as catalog_game_title,
           ce.cover_url as catalog_game_cover,
-          p.title as playlist_title,
-          p.id as playlist_id,
-          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
-          (
-            SELECT TOP 4 cover_url
-            FROM playlist_games
-            WHERE playlist_id = p.id
-            AND cover_url IS NOT NULL
-            ORDER BY position ASC
-            FOR JSON PATH
-          ) as playlist_cover_previews_json
+          ${PLAYLIST_COLUMNS}
         FROM activity_log al
         JOIN users u ON al.user_id = u.id
         ${REVIEW_JOINS}
-        LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
+        LEFT JOIN playlists p ON al.playlist_id = p.id
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
         LEFT JOIN catalog_entries ce ON al.user_id = ce.user_id 
           AND al.igdb_id = ce.igdb_id 
@@ -201,19 +291,12 @@ router.get("/friends", requireAuth, async (req, res) => {
           )
         )
         AND ${VISIBLE_ITEMS}
+        AND ${VISIBLE_PLAYLISTS}
         ORDER BY al.created_at DESC
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    const items = result.recordset.map(item => ({
-      ...item,
-      playlist_cover_previews: item.playlist_cover_previews_json
-        ? JSON.parse(item.playlist_cover_previews_json).map(c => c.cover_url)
-        : [],
-      playlist_cover_previews_json: undefined,
-    }));
-
-    res.json(items);
+    res.json(result.recordset.map(withCoverPreviews));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -278,17 +361,7 @@ router.get("/following", requireAuth, async (req, res) => {
           u.display_name as actor_display_name,
           u.avatar_url as actor_avatar_url,
           ${REVIEW_COLUMNS},
-          p.title as playlist_title,
-          p.id as playlist_id,
-          (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as playlist_game_count,
-          (
-            SELECT TOP 4 cover_url
-            FROM playlist_games
-            WHERE playlist_id = p.id
-            AND cover_url IS NOT NULL
-            ORDER BY position ASC
-            FOR JSON PATH
-          ) as playlist_cover_previews_json,
+          ${PLAYLIST_COLUMNS},
           g.title as guide_title,
           g.summary as guide_summary,
           g.game_title as guide_game_title,
@@ -297,6 +370,8 @@ router.get("/following", requireAuth, async (req, res) => {
             SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
           ) + (
             SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
+          ) + (
+            SELECT COUNT(*) FROM likes WHERE playlist_id = al.playlist_id
           ) as engagement_count,
           CASE WHEN EXISTS (
             SELECT 1 FROM user_follows uf1
@@ -312,7 +387,7 @@ router.get("/following", requireAuth, async (req, res) => {
         JOIN users u ON al.user_id = u.id
         ${REVIEW_JOINS}
         LEFT JOIN guides g ON al.guide_id = g.id AND al.type = 'guide_publish'
-        LEFT JOIN playlists p ON al.playlist_id = p.id AND al.type = 'playlist_create'
+        LEFT JOIN playlists p ON al.playlist_id = p.id
         WHERE (
           -- match genres/platforms/themes tags
           (@genreList != '' AND EXISTS (
@@ -331,6 +406,7 @@ router.get("/following", requireAuth, async (req, res) => {
           ))
         )
         AND ${VISIBLE_ITEMS}
+        AND ${VISIBLE_PLAYLISTS}
         -- NEW: Ensure catalog_adds only show for mutual friends, never for viral Discovery
         AND (al.type != 'catalog_add' OR EXISTS (
             SELECT 1 FROM user_follows uf1
@@ -353,7 +429,7 @@ router.get("/following", requireAuth, async (req, res) => {
             )
           )
           OR
-          -- non-friends only see reviews and guides if viral, never catalog adds
+          -- non-friends only see reviews and playlists if viral, never catalog adds
           (
             al.type != 'catalog_add'
             AND (
@@ -361,6 +437,8 @@ router.get("/following", requireAuth, async (req, res) => {
                 SELECT COUNT(*) FROM likes WHERE review_id = al.review_id
               ) + (
                 SELECT COUNT(*) FROM replies WHERE review_id = al.review_id
+              ) + (
+                SELECT COUNT(*) FROM likes WHERE playlist_id = al.playlist_id
               )
             ) >= @viralThreshold
           )
@@ -369,15 +447,7 @@ router.get("/following", requireAuth, async (req, res) => {
         OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY
       `);
 
-    const items = result.recordset.map(item => ({
-      ...item,
-      playlist_cover_previews: item.playlist_cover_previews_json
-        ? JSON.parse(item.playlist_cover_previews_json).map(c => c.cover_url)
-        : [],
-      playlist_cover_previews_json: undefined,
-    }));
-
-    res.json(items);
+    res.json(result.recordset.map(withCoverPreviews));
   } catch (err) {
     console.error("Following feed error:", err);
     res.status(500).json({ error: err.message });
@@ -545,14 +615,15 @@ async function getLiveDetails(igdbIds) {
 }
 
 // GET /feed/trending
-// Returns the games and activity for both home carousels
-router.get("/trending", requireAuth, async (req, res) => {
+// Returns the games and activity for both home carousels, and popular playlists
+router.get("/trending", optionalAuth, async (req, res) => {
   const page = Math.max(parseInt(req.query.page) || 0, 0);
   const offset = page * TRENDING_PAGE_SIZE;
 
   try {
     const pool = await getPool();
-    const userId = await getUserId(pool, req.user.uid);
+    const userId = req.user ? await getUserId(pool, req.user.uid) : null;
+    const playlists = page === 0 ? await getPopularPlaylists(pool) : [];
 
     // get user's followed tags for boost calculation
     const tagResult = await pool.request()
@@ -610,6 +681,7 @@ router.get("/trending", requireAuth, async (req, res) => {
         activity: await getGamesActivity(pool, userId, topRated.map(g => g.igdb_id)),
         upcoming: [],
         upcomingActivity: [],
+        playlists,
       });
     }
 
@@ -701,6 +773,7 @@ router.get("/trending", requireAuth, async (req, res) => {
       activity,
       upcoming,
       upcomingActivity,
+      playlists,
     });
   } catch (err) {
     console.error("Trending feed error:", err);

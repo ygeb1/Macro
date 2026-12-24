@@ -1,10 +1,12 @@
 import express from "express";
 import sql from "mssql";
 import { getPool, requireAuth, optionalAuth } from "../index.js";
+import { updatePlaylistActivity } from "./feed.js";
 
 const router = express.Router();
 
 // GET /playlists/:id
+// Only the owner can see private playlists
 router.get("/:id", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
@@ -23,6 +25,7 @@ router.get("/:id", optionalAuth, async (req, res) => {
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.id = @id
+        AND (p.visibility = 'public' OR u.firebase_uid = @firebaseUid)
       `);
 
     if (!playlist.recordset[0]) {
@@ -48,11 +51,12 @@ router.get("/:id", optionalAuth, async (req, res) => {
 });
 
 // GET /playlists/user/:id — get all playlists for a user
-router.get("/user/:id", async (req, res) => {
+router.get("/user/:id", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("userId", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
         SELECT
           p.*,
@@ -70,7 +74,7 @@ router.get("/user/:id", async (req, res) => {
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.user_id = @userId
-        AND p.visibility = 'public'
+        AND (p.visibility = 'public' OR u.firebase_uid = @firebaseUid)
         ORDER BY p.created_at DESC
       `);
 
@@ -87,7 +91,9 @@ router.get("/user/:id", async (req, res) => {
 
 // POST /playlists
 router.post("/", requireAuth, async (req, res) => {
-  const { title, description, visibility } = req.body;
+  const { description, visibility } = req.body;
+  const title = req.body.title?.trim();
+  if (!title) return res.status(400).json({ error: "A playlist needs a name" });
   try {
     const pool = await getPool();
     const user = await pool.request()
@@ -156,6 +162,7 @@ router.delete("/:id", requireAuth, async (req, res) => {
         DELETE pg FROM playlist_games pg
         JOIN playlists p ON pg.playlist_id = p.id
         WHERE p.id = @id AND p.user_id = @userId;
+        DELETE FROM activity_log WHERE playlist_id = @id AND user_id = @userId;
         DELETE FROM playlists WHERE id = @id AND user_id = @userId;
         COMMIT;
       `);
@@ -195,6 +202,7 @@ router.post("/:id/games", requireAuth, async (req, res) => {
         VALUES (@playlistId, @igdbId, @position, @title, @coverUrl)
       `);
 
+    await updatePlaylistActivity(pool, req.params.id, { gameAdded: true });
     res.status(201).json({ message: "Game added to playlist" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -221,6 +229,7 @@ router.delete("/:id/games/:gameId", requireAuth, async (req, res) => {
         DELETE FROM playlist_games
         WHERE playlist_id = @playlistId AND id = @gameId
       `);
+    await updatePlaylistActivity(pool, req.params.id, { gameAdded: false });
     res.json({ message: "Game removed from playlist" });
   } catch (err) {
     res.status(500).json({ error: err.message });

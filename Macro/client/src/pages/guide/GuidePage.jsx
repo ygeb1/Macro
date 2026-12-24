@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import Header from '../../components/header/header'
+import LoginPrompt from '../../components/LoginPrompt'
+import { useLogin } from '../../components/useLogin'
 
 import {
   getGuide,
@@ -151,8 +153,8 @@ function Comment({ comment, guideId, user, allComments, depth = 0 }) {
       setLocalReplies(prev => [...prev, {
         id: Date.now().toString(),
         body: replyBody,
-        username: user?.username,
-        display_name: user?.display_name,
+        username: user.username,
+        display_name: user.display_name,
         parent_comment_id: comment.id,
         created_at: new Date().toISOString(),
       }])
@@ -220,6 +222,7 @@ function Comment({ comment, guideId, user, allComments, depth = 0 }) {
 // Main guide page 
 function GuidePage({ user, sqlUser }) {
   const { id } = useParams()
+  const { goToLogin } = useLogin()
   const [guide, setGuide] = useState(null)
   const [comments, setComments] = useState([])
   const [liked, setLiked] = useState(false)
@@ -263,7 +266,7 @@ function GuidePage({ user, sqlUser }) {
 }, [id])
 
   async function handleLike() {
-    if (!user) return
+    if (!user) return goToLogin()
     setSubmittingLike(true)
     try {
       let currentCount = Array.isArray(guide.like_count) ? Number(guide.like_count[0]) : Number(guide.like_count);
@@ -300,8 +303,8 @@ function GuidePage({ user, sqlUser }) {
       setComments(prev => [...prev, {
         id: Date.now().toString(),
         body: commentBody,
-        username: user?.username,
-        display_name: user?.display_name,
+        username: sqlUser.username,
+        display_name: sqlUser.display_name,
         parent_comment_id: null,
         created_at: new Date().toISOString(),
       }])
@@ -398,7 +401,7 @@ function GuidePage({ user, sqlUser }) {
                 {guide.view_count} views
               </span>
 
-              {user && guide.author_id === user.id && (
+              {sqlUser && guide.author_id === sqlUser.id && (
                 <Link
                   to={`/guides/${id}/edit`}
                   className="text-sm text-zinc-500 hover:text-zinc-300 border border-zinc-700 px-3 py-1 rounded-lg"
@@ -454,7 +457,9 @@ function GuidePage({ user, sqlUser }) {
               Comments ({comments.length})
             </h3>
 
-            {user && (
+            {!user && <LoginPrompt className="mb-6">to leave a comment.</LoginPrompt>}
+
+            {sqlUser && (
               <form onSubmit={handleComment} className="flex gap-3 mb-6">
                 <input
                   value={commentBody}
@@ -481,7 +486,7 @@ function GuidePage({ user, sqlUser }) {
                     key={comment.id}
                     comment={comment}
                     guideId={id}
-                    user={user}
+                    user={sqlUser}
                     allComments={comments}
                     depth={0}
                   />

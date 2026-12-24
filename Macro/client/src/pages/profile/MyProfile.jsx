@@ -15,6 +15,7 @@ import {
 import { logout } from '../../auth'
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
+import NewPlaylistDialog from '../../components/NewPlaylistDialog'
 import GenreGraph from '../../components/genregraph/GenreGraph'
 import Avatar from '../../components/Avatar'
 import AvatarUpload from '../../components/AvatarUpload'
@@ -53,6 +54,7 @@ function MyProfile({ onProfileUpdate }) {
   const [error, setError] = useState(null)
 
   const [uploading, setUploading] = useState(false)
+  const [creatingPlaylist, setCreatingPlaylist] = useState(false)
 
   // Edit form state
   const [editing, setEditing] = useState(false)
@@ -126,6 +128,11 @@ function MyProfile({ onProfileUpdate }) {
     } finally {
       setSaving(false)
     }
+  }
+
+  async function handlePlaylistCreated() {
+    setPlaylists(await getPlaylists(profile.id))
+    setCreatingPlaylist(false)
   }
 
   async function handleRemoveFromCatalog(igdbId) {
@@ -538,15 +545,31 @@ function MyProfile({ onProfileUpdate }) {
 
         {/* Playlists tab */}
         {activeTab === 'playlists' && (
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          {playlists.length === 0 ? (
-            <p className="text-zinc-500 text-sm col-span-3">No playlists yet.</p>
-          ) : (
-            playlists.map(playlist => (
-              <PlaylistCard key={playlist.id} playlist={playlist} />
-            ))
-          )}
-        </div>
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">
+                Your Playlists ({playlists.length})
+              </h3>
+              <button
+                onClick={() => setCreatingPlaylist(true)}
+                className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors cursor-pointer"
+              >
+                New Playlist
+              </button>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+              {playlists.length === 0 ? (
+                <p className="text-zinc-500 text-sm col-span-full">No playlists yet.</p>
+              ) : (
+                playlists.map(playlist => (
+                  <PlaylistCard key={playlist.id} playlist={playlist} />
+                ))
+              )}
+            </div>
+            {creatingPlaylist && (
+              <NewPlaylistDialog onCreated={handlePlaylistCreated} onClose={() => setCreatingPlaylist(false)} />
+            )}
+          </div>
         )}
 
         {/* Friends, followers and following tabs */}

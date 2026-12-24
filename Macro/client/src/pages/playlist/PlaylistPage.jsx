@@ -8,15 +8,20 @@ import {
 getPlaylist,
 likePlaylist,
 unlikePlaylist,
-getMe,
+getUserCatalog,
 } from '../../api'
+import CatalogSelect from '../../components/CatalogSelect'
+import { useLogin } from '../../components/useLogin'
 
-function PlaylistPage({ user: currentUser }) {
+function PlaylistPage({ user: currentUser, sqlUser }) {
     const nav = useNavigate();
+    const { goToLogin } = useLogin()
+    const myId = sqlUser?.id
 
     const { id } = useParams()
     const [playlist, setPlaylist] = useState(null)
-    const [currentUserData, setCurrentUserData] = useState(null)
+    // My catalog status for each game
+    const [catalog, setCatalog] = useState({})
     const [liked, setLiked] = useState(false)
     const [likeCount, setLikeCount] = useState(0)
     const savingLike = useRef(false)
@@ -30,15 +35,8 @@ function PlaylistPage({ user: currentUser }) {
         setPlaylist(data)
         setLikeCount(data.like_count || 0)
         setLiked(!!data.liked_by_me)
-
-        if (currentUser) {
-            try {
-            const me = await getMe()
-            setCurrentUserData(me)
-        } catch {error}
-        }
     } catch (err) {
-        setError(err.message)
+        setError(err.status === 404 ? "This playlist doesn't exist or is private." : `Error: ${err.message}`)
     } finally {
         setLoading(false)
     }
@@ -46,8 +44,20 @@ function PlaylistPage({ user: currentUser }) {
     load()
 }, [id, currentUser])
 
+useEffect(() => {
+    if (!myId) return
+    getUserCatalog(myId)
+        .then(entries => setCatalog(Object.fromEntries(entries.map(e => [e.igdb_id, e.status]))))
+        .catch(console.error)
+}, [myId])
+
+function handleCatalogSaved(igdbId, status) {
+    setCatalog(prev => ({ ...prev, [igdbId]: status }))
+}
+
 async function handleLike() {
-    if (!currentUser || savingLike.current) return
+    if (!currentUser) return goToLogin()
+    if (savingLike.current) return
     savingLike.current = true
     try {
     if (liked) {
@@ -74,13 +84,13 @@ if (loading) return (
 
 if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-    Error: {error}
+    {error}
     </div>
 )
 
 if (!playlist) return null
 
-const isOwner = currentUserData?.id === playlist.user_id
+const isOwner = myId === playlist.user_id
 
 return (
     <div className="min-h-screen bg-[#0e0a15] text-white">
@@ -164,7 +174,6 @@ return (
             </span>
 
             {/* Like button */}
-            {currentUser && (
             <button
                 onClick={handleLike}
                 aria-pressed={liked}
@@ -176,7 +185,6 @@ return (
             >
                 ♥ {likeCount > 0 ? likeCount : ''} {liked ? 'Liked' : 'Like'}
             </button>
-            )}
 
             {isOwner && (
             <Link
@@ -193,17 +201,23 @@ return (
     {/* Game list */}
     <div className="max-w-4xl mx-auto px-6 py-8">
         {!playlist.games?.length ? (
-        <p className="text-zinc-500 text-sm">No games in this playlist yet.</p>
+        <p className="text-zinc-500 text-sm">
+            No games in this playlist yet.
+            {isOwner && ' Open any game and choose "+ Playlist" to add it here.'}
+        </p>
         ) : (
         <div className="space-y-2">
             {playlist.games.map((game, i) => (
-            <Link
+            <div
                 key={game.id}
+                className="flex items-center gap-3 bg-[#160f20] border border-purple-900/20 rounded-xl p-3 hover:border-purple-500/40 transition-colors"
+            >
+            <Link
                 to={`/games/${game.igdb_id}`}
-                className="flex items-center gap-4 bg-[#160f20] border border-purple-900/20 rounded-xl p-3 hover:border-purple-500/40 transition-colors group"
+                className="flex flex-1 min-w-0 items-center gap-3 sm:gap-4 group"
             >
                 {/* Position number */}
-                <span className="text-zinc-700 text-sm w-6 text-center shrink-0">
+                <span className="hidden sm:block text-zinc-700 text-sm w-6 text-center shrink-0">
                 {i + 1}
                 </span>
 
@@ -222,18 +236,25 @@ return (
 
                 {/* Title */}
                 <div className="flex-1 min-w-0">
-                <p className="text-white font-medium group-hover:text-[#B68EDA] transition-colors truncate">
+                <p className="text-sm sm:text-base text-white font-medium group-hover:text-[#B68EDA] transition-colors line-clamp-2">
                     {game.title || game.igdb_id}
                 </p>
-                <p className="text-zinc-600 text-xs mt-0.5">
+                <p className="hidden sm:block text-zinc-600 text-xs mt-0.5">
                     Added {new Date(game.added_at).toLocaleDateString()}
                 </p>
                 </div>
-
-                <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4 text-zinc-700 group-hover:text-purple-500 transition-colors shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
             </Link>
+            {currentUser ? (
+                <CatalogSelect game={game} status={catalog[game.igdb_id]} onSaved={handleCatalogSaved} />
+            ) : (
+                <button
+                    onClick={goToLogin}
+                    className="shrink-0 px-2.5 py-2 text-xs sm:text-sm text-[#B68EDA] bg-[#1f152e] border border-purple-900/40 rounded-lg hover:border-purple-500/60 transition-colors cursor-pointer"
+                >
+                    + Catalog
+                </button>
+            )}
+            </div>
             ))}
         </div>
         )}

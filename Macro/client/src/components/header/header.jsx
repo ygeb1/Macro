@@ -6,6 +6,7 @@ import { logout } from '../../auth'
 import { Link } from 'react-router-dom';
 import { useLogin } from '../useLogin'
 import HeaderSearch from './HeaderSearch'
+import Notifications from './Notifications'
 import SearchIcon from './SearchIcon'
 import {
   Menu,
@@ -61,7 +62,8 @@ function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
           <HeaderSearch className={`flex order-last w-full md:order-none md:w-72 lg:w-96 xl:w-120 focus-within:border-purple-500 ${BAR_STYLE}`} />
         )}
 
-        <div className="lg:justify-self-end">
+        <div className="lg:justify-self-end flex items-center gap-2 lg:gap-3">
+          {sqlUser && <Notifications key={sqlUser.id} userId={sqlUser.id} />}
           {user ? (
             <Menu open={menuOpen} handler={setMenuOpen} placement="bottom-end" offset={8}>
               <MenuHandler>
@@ -74,7 +76,7 @@ function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
                   }`}
                 >
                   <img className="w-9 h-9 lg:w-11 lg:h-11 shrink-0 rounded-lg object-cover" src={sqlUser?.avatar_url || user.photoURL || defaultProfile} alt="" />
-                  <span className="truncate max-w-16 min-[360px]:max-w-24 sm:max-w-36">
+                  <span className="truncate max-[359px]:sr-only max-w-24 sm:max-w-36">
                     {sqlUser?.username || 'Account'}
                   </span>
                   <svg

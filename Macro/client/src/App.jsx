@@ -12,6 +12,9 @@ import GuidePage from './pages/guide/GuidePage.jsx'
 import PlaylistPage from './pages/playlist/PlaylistPage.jsx'
 import PlaylistEditPage from './pages/playlist/PlaylistEditPage.jsx'
 import CompleteProfile from './pages/login/CompleteProfile.jsx'
+import PickGenres from './pages/login/PickGenres.jsx'
+import NotFound from './components/NotFound.jsx'
+import MessagesProvider from './components/MessagesProvider.jsx'
 import Loader from './components/loader/Loader.jsx'
 import { onAuthChange, takePendingProfile } from './auth'
 import { getMe, registerUser } from './api'
@@ -34,6 +37,7 @@ function App() {
   const [profileMissing, setProfileMissing] = useState(false)
 
   const [signUpAttempt, setSignUpAttempt] = useState(null)
+  const [pickingGenres, setPickingGenres] = useState(false)
 
   const loadProfile = useCallback(async () => {
     try {
@@ -47,6 +51,11 @@ function App() {
     }
   }, [])
 
+  async function handleProfileCreated() {
+    setPickingGenres(true)
+    await loadProfile()
+  }
+
   useEffect(() => {
       const unsubscribe = onAuthChange(async (firebaseUser) => {
         setUser(firebaseUser)
@@ -57,6 +66,7 @@ function App() {
           if (pending) {
             try {
               await registerUser(pending.username, pending.displayName, await firebaseUser.getIdToken())
+              setPickingGenres(true)
             } catch (err) {
               setSignUpAttempt({ ...pending, error: err })
             }
@@ -66,6 +76,7 @@ function App() {
           setSqlUser(null)
           setProfileMissing(false)
           setSignUpAttempt(null)
+          setPickingGenres(false)
         }
         setLoading(false)
       })
@@ -79,7 +90,11 @@ function App() {
       }
 
     if (user && profileMissing) {
-      return <CompleteProfile attempt={signUpAttempt} onComplete={loadProfile} />
+      return <CompleteProfile attempt={signUpAttempt} onComplete={handleProfileCreated} />
+    }
+
+    if (sqlUser && pickingGenres) {
+      return <PickGenres onDone={() => setPickingGenres(false)} />
     }
   return (
     
@@ -117,13 +132,14 @@ function App() {
           <Route path="/login" element={
             user ? <Navigate to={location.state?.from || '/dashboard'} replace /> : <Login />
           }/>
+          <Route path="*" element={<NotFound user={user} sqlUser={sqlUser} />} />
         </Routes>
     </div>
   )
 }
 
 // Leaving a page can only be blocked with this kind of router
-const router = createBrowserRouter([{ path: '*', element: <App /> }])
+const router = createBrowserRouter([{ path: '*', element: <MessagesProvider><App /></MessagesProvider> }])
 
 function Root() {
   return <RouterProvider router={router} />

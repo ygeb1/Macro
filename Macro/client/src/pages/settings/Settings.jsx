@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Header from '../../components/header/header.jsx'
-import { changeUsername, deleteAccount } from '../../api'
+import { useMessages } from '../../components/messagesContext'
+import { changePrivacy, changeUsername, deleteAccount } from '../../api'
 import { changeEmail, changePassword, confirmPassword, logout, resetPassword } from '../../auth'
 
 const MAX_USERNAME = 50
@@ -138,6 +139,27 @@ function UsernameForm({ sqlUser, onProfileUpdate }) {
   )
 }
 
+function PrivacyForm({ sqlUser, onProfileUpdate }) {
+  const isPrivate = Boolean(sqlUser?.is_private)
+
+  async function save() {
+    const saved = await changePrivacy(!isPrivate)
+    onProfileUpdate(prev => ({ ...prev, is_private: saved.is_private }))
+    return saved.is_private ? 'Your account is now private.' : 'Your account is now public.'
+  }
+
+  return (
+    <SettingsForm
+      title="Private account"
+      description={isPrivate
+        ? 'Your account is private. Only your followers can see your catalog, reviews, guides, playlists, comments and activity. If you make it public, everyone waiting to follow you is accepted.'
+        : 'Your account is public. If you make it private, only your followers can see your catalog, reviews, guides, playlists, comments and activity. Your ratings still count toward game averages, and new followers need your approval.'}
+      button={isPrivate ? 'Make account public' : 'Make account private'}
+      onSave={save}
+    />
+  )
+}
+
 function EmailForm({ email }) {
   const [newEmail, setNewEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -198,10 +220,11 @@ function PasswordForm({ email }) {
 }
 
 function DeleteAccountForm() {
+  const { confirm } = useMessages()
   const [password, setPassword] = useState('')
 
   async function remove() {
-    if (!confirm('Delete your account? This cannot be undone.')) return ''
+    if (!(await confirm({ title: 'Delete your account?', text: "This can't be undone.", button: 'Delete' }))) return ''
     await confirmPassword(password)
     await deleteAccount()
     await logout()
@@ -233,6 +256,7 @@ function Settings({ user, sqlUser, onProfileUpdate }) {
           </p>
         </div>
         <UsernameForm sqlUser={sqlUser} onProfileUpdate={onProfileUpdate} />
+        <PrivacyForm sqlUser={sqlUser} onProfileUpdate={onProfileUpdate} />
         <EmailForm email={user.email} />
         <PasswordForm email={user.email} />
         <DeleteAccountForm />

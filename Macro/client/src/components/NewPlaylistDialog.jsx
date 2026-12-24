@@ -1,27 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { createPlaylist } from '../api'
+import Dialog from './Dialog'
 
 const INPUT_CLASS = 'w-full px-3 py-2 text-sm bg-[#0e0a15] border border-purple-900/40 rounded-lg text-white placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors'
 
 function NewPlaylistDialog({ onCreated, onClose }) {
-  const dialogRef = useRef(null)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [visibility, setVisibility] = useState('public')
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => {
-    dialogRef.current.showModal()
-  }, [])
-
   async function handleSubmit(e) {
     e.preventDefault()
     setSaving(true)
     setFailed(false)
     try {
-      await createPlaylist(title.trim(), description.trim(), visibility)
-      await onCreated()
+      const { id } = await createPlaylist(title.trim(), description.trim(), visibility)
+      await onCreated({ id, title: title.trim(), visibility })
     } catch {
       setFailed(true)
       setSaving(false)
@@ -29,13 +25,7 @@ function NewPlaylistDialog({ onCreated, onClose }) {
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="new-playlist-title"
-      onClose={onClose}
-      className="m-auto w-[calc(100%-3rem)] max-w-sm p-6 bg-[#1a1025] border border-purple-900/40 rounded-xl text-white backdrop:bg-black/60"
-    >
-      <h2 id="new-playlist-title" className="text-lg font-semibold mb-4">New playlist</h2>
+    <Dialog title="New playlist" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <label className="block">
           <span className="block text-sm text-zinc-400 mb-1.5">Name</span>
@@ -93,7 +83,7 @@ function NewPlaylistDialog({ onCreated, onClose }) {
           </button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   )
 }
 

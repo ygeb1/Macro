@@ -1,6 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { getPlaylist, updatePlaylist, deletePlaylist, removeGameFromPlaylist } from '../../api'
+import { getPlaylist, updatePlaylist, deletePlaylist, addGameToPlaylist, removeGameFromPlaylist, reorderPlaylist } from '../../api'
+import { useDragSort } from '../../components/useDragSort'
+import GamePicker from '../../components/GamePicker'
+import { useMessages } from '../../components/messagesContext'
 import { heroImg, } from '../../assets/assets.js'
 import {Button} from "@material-tailwind/react";
 
@@ -8,6 +11,7 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
   const { id } = useParams()
   const navigate = useNavigate()
     const nav = useNavigate();
+  const { showMessage, showError } = useMessages()
 
 
   const [playlist, setPlaylist] = useState(null)
@@ -21,6 +25,12 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
   const [games, setGames] = useState([])
   const [removingGame, setRemovingGame] = useState(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [orderMessage, setOrderMessage] = useState('')
+  const [orderFailed, setOrderFailed] = useState(false)
+  // Order changes save one at a time
+  const orderSave = useRef(Promise.resolve())
+  const { listRef, draggedIndex, startDrag, moveWithKeys, rowStyle } =
+    useDragSort(removingGame ? 0 : games.length, handleMove)
 
   useEffect(() => {
     async function load() {
@@ -50,12 +60,36 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
     if (!title.trim()) return
     setSaving(true)
     try {
+      await orderSave.current
       await updatePlaylist(id, title.trim(), description.trim() || null, visibility)
       navigate(`/playlists/${id}`)
-    } catch (err) {
-      setError(err.message)
+    } catch {
+      showError("Your changes didn't save. Please try again.")
     } finally {
       setSaving(false)
+    }
+  }
+
+  function handleMove(from, to) {
+    const reordered = [...games]
+    const [moved] = reordered.splice(from, 1)
+    reordered.splice(to, 0, moved)
+    setGames(reordered)
+    setOrderFailed(false)
+    setOrderMessage(`${moved.title || moved.igdb_id} moved to number ${to + 1}`)
+    orderSave.current = orderSave.current
+      .then(() => reorderPlaylist(id, reordered.map(g => g.id)))
+      .then(() => setOrderFailed(false))
+      .catch(() => setOrderFailed(true))
+  }
+
+  async function handleAddGame(game) {
+    try {
+      const added = await addGameToPlaylist(id, game.igdb_id, game.title, game.cover_url)
+      setGames(prev => [...prev, added])
+      showMessage(`Added ${game.title}`)
+    } catch (err) {
+      showError(err.status === 409 ? 'That game is already in this playlist.' : "That game wasn't added. Please try again.")
     }
   }
 
@@ -64,8 +98,8 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
     try {
       await removeGameFromPlaylist(id, gameId)
       setGames(prev => prev.filter(g => g.id !== gameId))
-    } catch (err) {
-      setError(err.message)
+    } catch {
+      showError("That game wasn't removed. Please try again.")
     } finally {
       setRemovingGame(null)
     }
@@ -75,8 +109,8 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
     try {
       await deletePlaylist(id)
       navigate('/profile')
-    } catch (err) {
-      setError(err.message)
+    } catch {
+      showError("The playlist wasn't deleted. Please try again.")
     }
   }
 
@@ -173,10 +207,6 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
             </div>
           </div>
 
-          {error && (
-            <p className="text-red-400 text-sm">{error}</p>
-          )}
-
           <div className="flex gap-3 pt-1">
             <button
               type="submit"
@@ -194,22 +224,53 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
           </div>
         </form>
 
+        <GamePicker label="Add games" onSelect={handleAddGame} addedIds={games.map(g => g.igdb_id)} />
+
         {/* Games list */}
         {games.length > 0 && (
           <div>
-            <h2 className="text-sm text-zinc-400 mb-3">Games ({games.length})</h2>
-            <div className="space-y-2">
+            <h2 className="text-sm text-zinc-400">Games ({games.length})</h2>
+            {games.length > 1 && (
+              <p className="mt-1 text-xs text-zinc-500">Drag games to reorder them.</p>
+            )}
+            {orderFailed && (
+              <p role="alert" className="mt-1 text-sm text-red-400">The new order could not be saved. Move a game to try again.</p>
+            )}
+            <p role="status" className="sr-only">{orderMessage}</p>
+            <div ref={listRef} className="mt-3 space-y-2">
               {games.map((game, i) => (
                 <div
                   key={game.id}
-                  className="flex items-center gap-4 bg-[#160f20] border border-purple-900/20 rounded-xl p-3"
+                  style={rowStyle(i)}
+                  // Touch drags start from the handle so the page can still scroll
+                  onPointerDown={e => {
+                    if (e.pointerType === 'mouse' && !e.target.closest('button')) startDrag(e, i)
+                  }}
+                  className={`flex items-center gap-3 sm:gap-4 bg-[#160f20] border rounded-xl p-3 select-none ${
+                    draggedIndex === i ? 'border-purple-500 shadow-lg shadow-black/60' : 'border-purple-900/20'
+                  } ${games.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''}`}
                 >
+                  {games.length > 1 && (
+                    <button
+                      type="button"
+                      onPointerDown={e => startDrag(e, i)}
+                      onKeyDown={e => moveWithKeys(e, i)}
+                      aria-label={`Move ${game.title || game.igdb_id}`}
+                      title="Drag, or use the up and down arrow keys"
+                      className="-m-2 p-2 shrink-0 rounded-lg text-zinc-600 hover:text-[#B68EDA] touch-none cursor-grab active:cursor-grabbing transition-colors"
+                    >
+                      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        {[6, 12, 18].map(y => [9, 15].map(x => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" />))}
+                      </svg>
+                    </button>
+                  )}
                   <span className="text-zinc-700 text-sm w-6 text-center shrink-0">{i + 1}</span>
 
                   {game.cover_url ? (
                     <img
                       src={game.cover_url}
                       alt={game.title}
+                      draggable={false}
                       className="w-10 h-14 object-cover rounded-lg shrink-0"
                     />
                   ) : (
@@ -217,7 +278,7 @@ function PlaylistEditPage({ /*user,*/ sqlUser }) {
                   )}
 
                   <div className="flex-1 min-w-0">
-                    <p className="text-white text-sm font-medium truncate">{game.title || game.igdb_id}</p>
+                    <p className="text-white text-sm font-medium line-clamp-2">{game.title || game.igdb_id}</p>
                   </div>
 
                   <button

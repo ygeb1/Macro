@@ -15,6 +15,10 @@ import {
 import {Button} from "@material-tailwind/react";
 import PlaylistCard from '../../components/PlaylistCard'
 import { useLogin } from '../../components/useLogin'
+import { useMessages } from '../../components/messagesContext'
+import CatalogCover from '../../components/CatalogCover'
+import NotFound from '../../components/NotFound'
+import LockIcon from '../../components/LockIcon'
 import GenreGraph from '../../components/genregraph/GenreGraph'
 import UserList from '../../components/UserList'
 
@@ -34,6 +38,7 @@ const EMPTY_PEOPLE = {
 function UserProfile({ id, user: currentUser, sqlUser }) {
   const nav = useNavigate();
   const { goToLogin } = useLogin()
+  const { confirm, showError } = useMessages()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
@@ -44,72 +49,72 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
     is_following: false,
     follows_you: false,
     is_mutual: false,
+    is_requested: false,
   })
   const [activeTab, setActiveTab] = useState('catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [followLoading, setFollowLoading] = useState(false)
+  // Changing this loads the profile again
+  const [visit, setVisit] = useState(0)
 
   const isOwnProfile = sqlUser?.id === id.toUpperCase()
 
   useEffect(() => {
     async function load() {
       try {
-        const [profileData, catalogData, reviewsData, playlistsData, guidesData, followsData] =
+        const [profileData, status] = await Promise.all([
+          getUser(id),
+          currentUser && getFollowStatus(id),
+        ])
+        setProfile(profileData)
+        if (status) setFollowStatus(status)
+        if (!profileData.can_see) return
+
+        const [catalogData, reviewsData, playlistsData, guidesData, followsData] =
           await Promise.all([
-            getUser(id),
             getUserCatalog(id),
             getUserReviews(id),
             getPlaylists(id),
             getGuides({ userId: id }),
             getUserFollows(id),
           ])
-        setProfile(profileData)
         setCatalog(catalogData)
         setReviews(reviewsData)
         setPlaylists(playlistsData)
         setGuides(guidesData)
         setFollows(followsData)
-
-        if (currentUser) {
-          try {
-            const status = await getFollowStatus(id)
-            setFollowStatus(status)
-          } catch {console.error();
-          }
-        }
       } catch (err) {
-        setError(err.status === 404 ? "This account doesn't exist or was deleted." : `Error: ${err.message}`)
+        setError(err)
       } finally {
         setLoading(false)
       }
     }
     load()
-  }, [id, currentUser])
+  }, [id, currentUser, visit])
 
   async function handleFollowToggle() {
     if (!currentUser) return goToLogin()
     if (followLoading) return
+    const { is_following, is_requested } = followStatus
+    if (is_following && profile.is_private && !(await confirm({
+      title: `Unfollow @${profile.username}?`,
+      text: 'This account is private. You need their approval to follow them again.',
+      button: 'Unfollow',
+    }))) return
     setFollowLoading(true)
     try {
-      if (followStatus.is_following) {
-        await unfollowUser(id)
-        setFollowStatus(prev => ({
-          ...prev,
-          is_following: false,
-          is_mutual: false,
-        }))
+      if (is_following || is_requested) await unfollowUser(id)
+      else await followUser(id)
+      if (profile.is_private) {
+        setVisit(prev => prev + 1)
       } else {
-        await followUser(id)
-        setFollowStatus(prev => ({
-          ...prev,
-          is_following: true,
-          is_mutual: prev.follows_you,
-        }))
+        const [status, people] = await Promise.all([getFollowStatus(id), getUserFollows(id)])
+        setFollowStatus(status)
+        setFollows(people)
       }
-      setFollows(await getUserFollows(id))
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError("That didn't work. Please try again.")
     } finally {
       setFollowLoading(false)
     }
@@ -121,9 +126,13 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
     </div>
   )
 
+  if (error?.status === 404) return (
+    <NotFound title="Account not found" text="This account doesn't exist or was deleted." user={currentUser} sqlUser={sqlUser} />
+  )
+
   if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-      {error}
+      Error: {error.message}
     </div>
   )
 
@@ -167,7 +176,10 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
               <h1 className="text-xl sm:text-2xl font-bold text-white wrap-anywhere">
                 {profile.display_name || profile.username}
               </h1>
-              <span className="text-zinc-500 text-sm">@{profile.username}</span>
+              <span className="flex items-center gap-1.5 text-zinc-500 text-sm">
+                @{profile.username}
+                {profile.is_private && <LockIcon />}
+              </span>
               {profile.status && (
                 <span className="text-sm text-[#B68EDA] bg-purple-900/30 px-3 py-1 rounded-full">
                   {profile.status}
@@ -190,7 +202,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
             )}
 
             {/* Stats */}
-            <div className="flex gap-6 mt-4 text-sm flex-wrap">
+            {profile.can_see && <div className="flex gap-6 mt-4 text-sm flex-wrap">
               <div>
                 <span className="text-white font-bold">{catalog.length}</span>
                 <span className="text-zinc-500 ml-1">games</span>
@@ -213,7 +225,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
                   <span className="text-zinc-500 group-hover:text-[#B68EDA] transition-colors ml-1">{tab}</span>
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
 
           {/* Edit or follow button */}
@@ -230,7 +242,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
                 onClick={handleFollowToggle}
                 disabled={followLoading}
                 className={`px-4 py-2 text-sm rounded-lg transition-colors disabled:opacity-50 ${
-                  followStatus.is_following
+                  followStatus.is_following || followStatus.is_requested
                     ? 'text-zinc-400 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700'
                     : 'text-white bg-purple-700 hover:bg-purple-800'
                 }`}
@@ -239,6 +251,10 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
                   ? '...'
                   : followStatus.is_following
                   ? 'Unfollow'
+                  : followStatus.is_requested
+                  ? 'Cancel request'
+                  : profile.is_private
+                  ? 'Request to follow'
                   : followStatus.follows_you
                   ? 'Follow back'
                   : 'Follow'}
@@ -248,7 +264,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
         </div>
 
         {/* Tabs */}
-        <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
+        {profile.can_see && <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
           {['catalog', 'reviews', 'guides', 'playlists', ...Object.keys(follows)].map(tab => (
             <button
               key={tab}
@@ -262,11 +278,23 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
               {tab}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
+      {!profile.can_see && (
+        <div className="px-6 py-20 text-center">
+          <LockIcon className="w-10 h-10 mx-auto text-[#B68EDA]" />
+          <h2 className="mt-4 text-lg font-bold">This account is private</h2>
+          <p className="mt-2 text-sm text-zinc-400">
+            {followStatus.is_requested
+              ? `@${profile.username} hasn't answered your request yet.`
+              : `Only approved followers can see @${profile.username}'s catalog, reviews, guides and playlists.`}
+          </p>
+        </div>
+      )}
+
       {/* Tab content and genre graph */}
-      <div className="profile-grid py-8">
+      {profile.can_see && <div className="profile-grid py-8">
         <div>
           {activeTab === 'catalog' && (
             <div className="max-w-sm mx-auto mb-8 lg:ml-0">
@@ -287,21 +315,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
                     {label} ({entries.length})
                   </h3>
                   <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-6 xl:grid-cols-8 gap-3">
-                    {entries.map(entry => (
-                      <Link key={entry.id} to={`/games/${entry.igdb_id}`}>
-                        {entry.cover_url ? (
-                          <img
-                            src={entry.cover_url}
-                            alt={entry.title}
-                            className="w-full aspect-[3/4] object-cover rounded-lg hover:opacity-80 transition-opacity"
-                          />
-                        ) : (
-                          <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
-                            {entry.title || entry.igdb_id}
-                          </div>
-                        )}
-                      </Link>
-                    ))}
+                    {entries.map(entry => <CatalogCover key={entry.id} entry={entry} />)}
                   </div>
                 </div>
               )
@@ -420,7 +434,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
         {follows[activeTab] && (
           <UserList users={follows[activeTab]} emptyText={EMPTY_PEOPLE[activeTab]} />
         )}
-      </div>
+      </div>}
     </div>
   )
 }

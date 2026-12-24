@@ -5,24 +5,29 @@ import {
   getGameReviews,
   getUserCatalog,
   postReview,
-  addToCatalog,
+  updateReview,
+  deleteReview,
   likeReview,
   getReviewReplies,
   postReply,
+  updateReply,
+  deleteReply,
   getMe,
-  getPlaylists,
-  addGameToPlaylist,
-  createPlaylist,
   getTagFollows,
   followTag,
   unfollowTag,
   getGameGuides
 } from '../../api'
 import Header from '../../components/header/header'
-import RatingPicker from '../../components/RatingPicker'
+import ReviewForm from '../../components/ReviewForm'
+import PostText from '../../components/PostText'
+import NotFound from '../../components/NotFound'
+import CatalogSelect from '../../components/CatalogSelect'
+import CatalogDialog from '../../components/CatalogDialog'
+import AddToPlaylistDialog from '../../components/AddToPlaylistDialog'
+import { useMessages } from '../../components/messagesContext'
 import LoginPrompt from '../../components/LoginPrompt'
 import { useLogin } from '../../components/useLogin'
-import { CATALOG_STATUSES } from '../../catalogStatuses'
 
 // Constants 
 const STATUS_CODES = {
@@ -84,7 +89,9 @@ function TagButton({ label, following, onClick, variant = 'purple' }) {
 }
 
 // Review card, highlighted when opened from the feed
-function ReviewCard({ review, signedIn, currentUserId, onLike, linked, linkedReplyId }) {
+function ReviewCard({ review, signedIn, currentUserId, onLike, onEdit, onDelete, linked, linkedReplyId }) {
+  const isMine = review.user_id === currentUserId
+  const [editing, setEditing] = useState(false)
   const [showReplies, setShowReplies] = useState(false)
   const [replies, setReplies] = useState([])
   const [replyBody, setReplyBody] = useState('')
@@ -194,8 +201,20 @@ function ReviewCard({ review, signedIn, currentUserId, onLike, linked, linkedRep
         )}
       </div>
 
-      {review.body && (
-        <p className="text-zinc-300 text-sm leading-relaxed mb-4">
+      {editing ? (
+        <div className="mb-4">
+          <ReviewForm
+            review={review}
+            button="Save"
+            onSubmit={async (rating, body) => {
+              await onEdit(review.id, rating, body)
+              setEditing(false)
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
+      ) : review.body && (
+        <p className="text-zinc-300 text-sm leading-relaxed mb-4 wrap-anywhere">
           {review.body}
         </p>
       )}
@@ -217,6 +236,22 @@ function ReviewCard({ review, signedIn, currentUserId, onLike, linked, linkedRep
         >
           💬 {showReplies ? 'Hide replies' : 'Replies'}
         </button>
+        {isMine && !editing && (
+          <>
+            <button
+              onClick={() => setEditing(true)}
+              className="ml-auto text-zinc-500 hover:text-purple-400 text-xs transition-colors"
+            >
+              Edit
+            </button>
+            <button
+              onClick={() => onDelete(review.id)}
+              className="text-zinc-500 hover:text-red-400 text-xs transition-colors"
+            >
+              Delete
+            </button>
+          </>
+        )}
       </div>
 
       {showReplies && (
@@ -230,7 +265,20 @@ function ReviewCard({ review, signedIn, currentUserId, onLike, linked, linkedRep
               <span className="text-[#B68EDA] font-medium">
                 {reply.display_name || reply.username}
               </span>
-              <span className="text-zinc-400 ml-2">{reply.body}</span>
+              <PostText
+                body={reply.body}
+                noun="reply"
+                className="text-zinc-400 ml-2"
+                canEdit={reply.user_id === currentUserId}
+                onSave={async body => {
+                  await updateReply(reply.id, body)
+                  setReplies(prev => prev.map(r => (r.id === reply.id ? { ...r, body } : r)))
+                }}
+                onDelete={async () => {
+                  await deleteReply(reply.id)
+                  setReplies(prev => prev.filter(r => r.id !== reply.id))
+                }}
+              />
             </div>
           ))}
           {currentUserId && (
@@ -257,16 +305,17 @@ function ReviewCard({ review, signedIn, currentUserId, onLike, linked, linkedRep
 }
 
 // Main game page 
-function Game({ user, sqlUser }) {
-  const { id } = useParams()
+function Game({ id, user, sqlUser }) {
   const [searchParams] = useSearchParams()
   const { goToLogin } = useLogin()
+  const { confirm, showMessage, showError } = useMessages()
 
   // Core data
   const [game, setGame] = useState(null)
   const [reviews, setReviews] = useState([])
+  // Counts every review, also hidden ones
+  const [rating, setRating] = useState({ average: null, total: 0 })
   const [currentUser, setCurrentUser] = useState(null)
-  const [playlists, setPlaylists] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [activeScreenshot, setActiveScreenshot] = useState(0)
@@ -274,20 +323,11 @@ function Game({ user, sqlUser }) {
   // Tag follows
   const [tagFollows, setTagFollows] = useState([])
 
-  // Review form
-  const [reviewRating, setReviewRating] = useState('')
-  const [reviewBody, setReviewBody] = useState('')
-  const [submittingReview, setSubmittingReview] = useState(false)
-  const [reviewError, setReviewError] = useState('')
-
   // Catalog
-  const [catalogStatus, setCatalogStatus] = useState('')
-  const [addingToCatalog, setAddingToCatalog] = useState(false)
   const [catalogEntry, setCatalogEntry] = useState(null)
+  const [editingHours, setEditingHours] = useState(false)
 
-  // Playlist modal
-  const [showPlaylistModal, setShowPlaylistModal] = useState(false)
-  const [newPlaylistTitle, setNewPlaylistTitle] = useState('')
+  const [showPlaylistDialog, setShowPlaylistDialog] = useState(false)
 
   const [guides, setGuides] = useState([])
 
@@ -300,7 +340,7 @@ function Game({ user, sqlUser }) {
           getGameReviews(id),
         ])
         setGame(gameData)
-        setReviews(reviewsData)
+        showReviews(reviewsData)
 
         
         const guidesData = await getGameGuides(id)
@@ -311,24 +351,18 @@ function Game({ user, sqlUser }) {
         try {
           const me = await getMe()
           setCurrentUser(me)
-          const [myPlaylists, myTagFollows, catalog] = await Promise.all([
-            getPlaylists(me.id),
+          const [myTagFollows, catalog] = await Promise.all([
             getTagFollows(),
             getUserCatalog(me.id),
           ])
-          setPlaylists(myPlaylists)
           setTagFollows(myTagFollows)
 
           // check if game is in catalog
-          const entry = catalog.find(e => e.igdb_id === id)
-          if (entry) {
-            setCatalogEntry(entry)
-            setCatalogStatus(entry.status)
-          }
+          setCatalogEntry(catalog.find(e => e.igdb_id === id) || null)
         } catch {error}
 
       } catch (err) {
-        setError(err.message)
+        setError(err)
       } finally {
         setLoading(false)
       }
@@ -366,30 +400,35 @@ function Game({ user, sqlUser }) {
   }
 
   //  Review handlers 
-  async function handleReviewSubmit(e) {
-    e.preventDefault()
-    setReviewError('')
-    if (!reviewRating) {
-      setReviewError('Please choose a rating')
-      return
-    }
-    setSubmittingReview(true)
+  function showReviews({ reviews: visible, average, total }) {
+    setReviews(visible)
+    setRating({ average, total })
+  }
+
+  async function handleReviewSubmit(rating, body) {
+    await postReview(id, rating, body, game.title, game.cover_url)
+    showReviews(await getGameReviews(id))
+    showMessage('Review posted')
+  }
+
+  async function handleEditReview(reviewId, rating, body) {
+    await updateReview(reviewId, rating, body)
+    showReviews(await getGameReviews(id))
+  }
+
+  async function handleDeleteReview(reviewId) {
+    const confirmed = await confirm({
+      title: 'Delete your review?',
+      text: "Its likes and replies will be deleted too. This can't be undone.",
+      button: 'Delete',
+    })
+    if (!confirmed) return
     try {
-      await postReview(
-        id,
-        reviewRating,
-        reviewBody,
-        game.title,
-        game.cover_url
-      )
-      const updated = await getGameReviews(id)
-      setReviews(updated)
-      setReviewRating('')
-      setReviewBody('')
-    } catch (err) {
-      setReviewError(err.message)
-    } finally {
-      setSubmittingReview(false)
+      await deleteReview(reviewId)
+      showReviews(await getGameReviews(id))
+      showMessage('Review deleted')
+    } catch {
+      showError("Your review wasn't deleted. Please try again.")
     }
   }
 
@@ -403,42 +442,10 @@ function Game({ user, sqlUser }) {
   }
 }
 
-  // Catalog handlers 
-  async function handleAddToCatalog() {
-  if (!catalogStatus) return
-  setAddingToCatalog(true)
-  try {
-    const result = await addToCatalog(id, catalogStatus, 0, game.title, game.cover_url)
-    setCatalogEntry({ igdb_id: id, status: catalogStatus })
-    alert(result.updated ? `Status updated to ${catalogStatus}` : 'Added to catalog!')
-  } catch (err) {
-    alert(err.message)
-  } finally {
-    setAddingToCatalog(false)
-  }
-}
-
-  // Playlist handlers 
-  async function handleAddToPlaylist(playlistId) {
-    try {
-      await addGameToPlaylist(playlistId, id, playlists.length + 1, game.title, game.cover_url)
-      setShowPlaylistModal(false)
-      alert('Added to playlist!')
-    } catch (err) {
-      alert(err.message)
-    }
-  }
-
-  async function handleCreatePlaylist() {
-    if (!newPlaylistTitle.trim()) return
-    try {
-      await createPlaylist(newPlaylistTitle, '', 'public')
-      const updated = await getPlaylists(currentUser.id)
-      setPlaylists(updated)
-      setNewPlaylistTitle('')
-    } catch (err) {
-      alert(err.message)
-    }
+  function handleCatalogSaved(igdbId, status) {
+    setCatalogEntry(prev => status
+      ? { play_hours: 0, ...prev, igdb_id: igdbId, title: game.title, status }
+      : null)
   }
 
   // Render guards 
@@ -448,9 +455,13 @@ function Game({ user, sqlUser }) {
     </div>
   )
 
+  if (error?.status === 404) return (
+    <NotFound title="Game not found" text="Macro doesn't have this game." user={user} sqlUser={sqlUser} />
+  )
+
   if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-      Error: {error}
+      Error: {error.message}
     </div>
   )
 
@@ -458,12 +469,9 @@ function Game({ user, sqlUser }) {
 
   const categoryLabel = CATEGORY_CODES[game.category]
   const statusLabel = STATUS_CODES[game.status]
-  const avgRating = reviews.length > 0
-    ? (
-        reviews.reduce((sum, r) => sum + (r.rating || 0), 0) /
-        reviews.filter(r => r.rating).length
-      ).toFixed(1)
-    : null
+  const avgRating = rating.average?.toFixed(1)
+  const hiddenReviews = rating.total - reviews.length
+  const hasReviewed = reviews.some(r => r.user_id === currentUser?.id)
 
   // JSX 
   return (
@@ -525,7 +533,7 @@ function Game({ user, sqlUser }) {
                 <span className="text-[#B68EDA] font-bold text-base">
                   ★ {avgRating}
                   <span className="text-zinc-500 font-normal text-sm">
-                    {' '}({reviews.length} reviews)
+                    {' '}({rating.total} {rating.total === 1 ? 'review' : 'reviews'})
                   </span>
                 </span>
               )}
@@ -593,29 +601,19 @@ function Game({ user, sqlUser }) {
             <div className="flex gap-3 mt-2 flex-wrap empty:hidden">
               {currentUser && (
                 <>
-                  <select
-                    value={catalogStatus}
-                    onChange={e => setCatalogStatus(e.target.value)}
-                    className="px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-                  >
-                    <option value="">Add to catalog...</option>
-                    {CATALOG_STATUSES.map(s => (
-                      <option key={s.value} value={s.value}>{s.label}</option>
-                    ))}
-                  </select>
+                  <CatalogSelect game={{ ...game, igdb_id: id }} status={catalogEntry?.status} onSaved={handleCatalogSaved} />
+                  {catalogEntry && (
+                    <button
+                      onClick={() => setEditingHours(true)}
+                      className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
+                    >
+                      {catalogEntry.play_hours > 0
+                        ? `${catalogEntry.play_hours.toLocaleString()} h played`
+                        : 'Add hours'}
+                    </button>
+                  )}
                   <button
-                    onClick={handleAddToCatalog}
-                    disabled={!catalogStatus || addingToCatalog}
-                    className="px-4 py-2 text-sm bg-purple-700 text-white rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
-                  >
-                    {addingToCatalog
-                      ? 'Saving...'
-                      : catalogEntry
-                      ? 'Update status'
-                      : 'Add to catalog'}
-                  </button>
-                  <button
-                    onClick={() => setShowPlaylistModal(true)}
+                    onClick={() => setShowPlaylistDialog(true)}
                     className="px-4 py-2 text-sm bg-zinc-800 border border-zinc-700 text-zinc-200 rounded-lg hover:bg-zinc-700 transition-colors"
                   >
                     + Playlist
@@ -829,43 +827,26 @@ function Game({ user, sqlUser }) {
           )}
 
           {/* Write a review */}
-          {currentUser && (
+          {currentUser && !hasReviewed && (
             <div>
               <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
                 Write a Review
               </h3>
-              <form onSubmit={handleReviewSubmit} className="space-y-3">
-                <RatingPicker value={reviewRating} onChange={setReviewRating} />
-                <textarea
-                  value={reviewBody}
-                  onChange={e => setReviewBody(e.target.value)}
-                  placeholder="Write your review..."
-                  rows={4}
-                  className="w-full px-4 py-3 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500 resize-none"
-                />
-                {reviewError && (
-                  <p className="text-red-400 text-sm">{reviewError}</p>
-                )}
-                <button
-                  type="submit"
-                  disabled={submittingReview}
-                  className="px-6 py-2 bg-purple-700 text-white text-sm rounded-lg hover:bg-purple-800 disabled:opacity-50 transition-colors"
-                >
-                  {submittingReview ? 'Submitting...' : 'Submit Review'}
-                </button>
-              </form>
+              <ReviewForm button="Submit Review" onSubmit={handleReviewSubmit} />
             </div>
           )}
 
           {/* Reviews list */}
           <div>
             <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider mb-3">
-              Reviews {reviews.length > 0 && `(${reviews.length})`}
+              Reviews {rating.total > 0 && `(${rating.total})`}
             </h3>
             {reviews.length === 0 ? (
-              <p className="text-zinc-500 text-sm">
-                No reviews yet. Be the first!
-              </p>
+              hiddenReviews === 0 && (
+                <p className="text-zinc-500 text-sm">
+                  No reviews yet. Be the first!
+                </p>
+              )
             ) : (
               <div className="space-y-4">
                 {reviews.map(review => (
@@ -875,11 +856,18 @@ function Game({ user, sqlUser }) {
                     signedIn={Boolean(user)}
                     currentUserId={currentUser?.id}
                     onLike={handleLikeReview}
+                    onEdit={handleEditReview}
+                    onDelete={handleDeleteReview}
                     linked={review.id === searchParams.get('review')}
                     linkedReplyId={review.id === searchParams.get('review') ? searchParams.get('reply') : null}
                   />
                 ))}
               </div>
+            )}
+            {hiddenReviews > 0 && (
+              <p className="mt-4 text-zinc-500 text-sm">
+                {hiddenReviews === 1 ? '1 review is from a private account.' : `${hiddenReviews} reviews are from private accounts.`}
+              </p>
             )}
           </div>
         </div>
@@ -917,51 +905,35 @@ function Game({ user, sqlUser }) {
           </div>
         </div>
       )}
-      {/* Playlist modal */}
-      {showPlaylistModal && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-[#1a1025] rounded-xl p-6 w-80 border border-purple-900/40">
-            <h3 className="text-white font-semibold mb-4">Add to Playlist</h3>
-            {playlists.length > 0 ? (
-              <div className="space-y-2 mb-4 max-h-48 overflow-y-auto">
-                {playlists.map(p => (
-                  <button
-                    key={p.id}
-                    onClick={() => handleAddToPlaylist(p.id)}
-                    className="w-full text-left px-3 py-2 text-sm text-zinc-200 bg-zinc-800 rounded-lg hover:bg-zinc-700 transition-colors"
-                  >
-                    {p.title}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-zinc-500 text-sm mb-4">No playlists yet.</p>
-            )}
-            <div className="flex gap-2">
-              <input
-                value={newPlaylistTitle}
-                onChange={e => setNewPlaylistTitle(e.target.value)}
-                placeholder="New playlist name..."
-                className="flex-1 px-3 py-2 text-sm bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-200 focus:outline-none focus:border-purple-500"
-              />
-              <button
-                onClick={handleCreatePlaylist}
-                className="px-3 py-2 text-sm bg-purple-700 text-white rounded-lg hover:bg-purple-800"
-              >
-                Create
-              </button>
-            </div>
-            <button
-              onClick={() => setShowPlaylistModal(false)}
-              className="w-full mt-3 px-3 py-2 text-sm text-zinc-400 hover:text-zinc-200 transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
+      {showPlaylistDialog && (
+        <AddToPlaylistDialog
+          userId={currentUser.id}
+          game={{ ...game, igdb_id: id }}
+          onClose={() => setShowPlaylistDialog(false)}
+        />
+      )}
+      {editingHours && (
+        <CatalogDialog
+          entry={catalogEntry}
+          onSaved={entry => {
+            setCatalogEntry(entry)
+            setEditingHours(false)
+          }}
+          onRemoved={() => {
+            setCatalogEntry(null)
+            setEditingHours(false)
+          }}
+          onClose={() => setEditingHours(false)}
+        />
       )}
     </div>
   )
 }
 
-export default Game
+// Starts fresh for each game
+function GamePage(props) {
+  const { id } = useParams()
+  return <Game key={id} id={id} {...props} />
+}
+
+export default GamePage

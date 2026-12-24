@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import Header from '../../components/header/header'
 import LoginPrompt from '../../components/LoginPrompt'
+import NotFound from '../../components/NotFound'
+import PostText from '../../components/PostText'
+import { useMessages } from '../../components/messagesContext'
 import { useLogin } from '../../components/useLogin'
 
 import {
@@ -10,6 +13,8 @@ import {
   unlikeGuide,
   getGuideComments,
   postGuideComment,
+  updateGuideComment,
+  deleteGuideComment,
 } from '../../api'
 
 // Block renderer 
@@ -133,33 +138,24 @@ function Block({ block }) {
 }
 
 // Comment 
-function Comment({ comment, guideId, user, allComments, depth = 0 }) {
+function Comment({ comment, user, allComments, onReply, onEdit, onDelete, depth = 0 }) {
+  const { showError } = useMessages()
   const [replying, setReplying] = useState(false)
   const [replyBody, setReplyBody] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [localReplies, setLocalReplies] = useState([])
-
-  const directReplies = [
-    ...allComments.filter(c => c.parent_comment_id === comment.id),
-    ...localReplies,
-  ]
+  const directReplies = allComments.filter(c => c.parent_comment_id === comment.id)
+  const { is_hidden: hidden } = comment
 
   async function handleReply(e) {
     e.preventDefault()
     if (!replyBody.trim()) return
     setSubmitting(true)
     try {
-      await postGuideComment(guideId, replyBody, comment.id)
-      setLocalReplies(prev => [...prev, {
-        id: Date.now().toString(),
-        body: replyBody,
-        username: user.username,
-        display_name: user.display_name,
-        parent_comment_id: comment.id,
-        created_at: new Date().toISOString(),
-      }])
+      await onReply(replyBody, comment.id)
       setReplyBody('')
       setReplying(false)
+    } catch {
+      showError("Your reply didn't send. Please try again.")
     } finally {
       setSubmitting(false)
     }
@@ -170,14 +166,23 @@ function Comment({ comment, guideId, user, allComments, depth = 0 }) {
       <div className="py-3">
         <div className="flex items-center gap-2 mb-1">
           <span className="text-[#B68EDA] text-sm font-medium">
-            {comment.display_name || comment.username}
+            {hidden ? 'Private account' : comment.display_name || comment.username}
           </span>
           <span className="text-zinc-600 text-xs">
             {new Date(comment.created_at).toLocaleDateString()}
           </span>
         </div>
-        <p className="text-zinc-300 text-sm">{comment.body}</p>
-        {user && depth < 3 && (
+        {hidden && <p className="text-zinc-600 text-sm italic">This comment is from a private account.</p>}
+        {!hidden && <div className="text-zinc-300 text-sm">
+          <PostText
+            body={comment.body}
+            noun="comment"
+            canEdit={comment.user_id === user?.id}
+            onSave={body => onEdit(comment.id, body)}
+            onDelete={() => onDelete(comment)}
+          />
+        </div>}
+        {user && depth < 3 && !hidden && (
           <button
             onClick={() => setReplying(!replying)}
             className="text-zinc-600 hover:text-zinc-400 text-xs mt-1"
@@ -209,9 +214,11 @@ function Comment({ comment, guideId, user, allComments, depth = 0 }) {
         <Comment
           key={reply.id}
           comment={reply}
-          guideId={guideId}
           user={user}
           allComments={allComments}
+          onReply={onReply}
+          onEdit={onEdit}
+          onDelete={onDelete}
           depth={depth + 1}
         />
       ))}
@@ -220,9 +227,9 @@ function Comment({ comment, guideId, user, allComments, depth = 0 }) {
 }
 
 // Main guide page 
-function GuidePage({ user, sqlUser }) {
-  const { id } = useParams()
+function Guide({ id, user, sqlUser }) {
   const { goToLogin } = useLogin()
+  const { showError } = useMessages()
   const [guide, setGuide] = useState(null)
   const [comments, setComments] = useState([])
   const [liked, setLiked] = useState(false)
@@ -294,21 +301,41 @@ function GuidePage({ user, sqlUser }) {
     }
   }
 
+  async function addComment(body, parentId = null) {
+    const { id: commentId } = await postGuideComment(id, body, parentId)
+    setComments(prev => [...prev, {
+      id: commentId,
+      user_id: sqlUser.id,
+      body: body.trim(),
+      username: sqlUser.username,
+      display_name: sqlUser.display_name,
+      parent_comment_id: parentId,
+      created_at: new Date().toISOString(),
+    }])
+  }
+
+  async function editComment(commentId, body) {
+    await updateGuideComment(commentId, body)
+    setComments(prev => prev.map(c => (c.id === commentId ? { ...c, body } : c)))
+  }
+
+  // Answers to a deleted comment move up a level
+  async function removeComment(comment) {
+    await deleteGuideComment(comment.id)
+    setComments(prev => prev
+      .filter(c => c.id !== comment.id)
+      .map(c => (c.parent_comment_id === comment.id ? { ...c, parent_comment_id: comment.parent_comment_id } : c)))
+  }
+
   async function handleComment(e) {
     e.preventDefault()
     if (!commentBody.trim()) return
     setSubmittingComment(true)
     try {
-      await postGuideComment(id, commentBody)
-      setComments(prev => [...prev, {
-        id: Date.now().toString(),
-        body: commentBody,
-        username: sqlUser.username,
-        display_name: sqlUser.display_name,
-        parent_comment_id: null,
-        created_at: new Date().toISOString(),
-      }])
+      await addComment(commentBody)
       setCommentBody('')
+    } catch {
+      showError("Your comment didn't send. Please try again.")
     } finally {
       setSubmittingComment(false)
     }
@@ -321,9 +348,7 @@ function GuidePage({ user, sqlUser }) {
   )
 
   if (!guide) return (
-    <div className="flex justify-center items-center min-h-screen text-zinc-500">
-      Guide not found
-    </div>
+    <NotFound title="Guide not found" text="This guide doesn't exist or isn't public." user={user} sqlUser={sqlUser} />
   )
 
   const topLevelComments = comments.filter(c => !c.parent_comment_id)
@@ -485,9 +510,11 @@ function GuidePage({ user, sqlUser }) {
                   <Comment
                     key={comment.id}
                     comment={comment}
-                    guideId={id}
                     user={sqlUser}
                     allComments={comments}
+                    onReply={addComment}
+                    onEdit={editComment}
+                    onDelete={removeComment}
                     depth={0}
                   />
                 ))
@@ -498,6 +525,12 @@ function GuidePage({ user, sqlUser }) {
       </div>
     </div>
   )
+}
+
+// Starts fresh for each guide
+function GuidePage(props) {
+  const { id } = useParams()
+  return <Guide key={id} id={id} {...props} />
 }
 
 export default GuidePage

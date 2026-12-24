@@ -1,7 +1,8 @@
 import express from "express";
 import sql from "mssql";
 import { getAuth } from "firebase-admin/auth";
-import { gamesContainer, getPool, requireAuth } from "../index.js";
+import { gamesContainer, getPool, optionalAuth, requireAuth } from "../index.js";
+import { canSee, requireVisible } from "../privacy.js";
 import { logActivity } from "./feed.js";
 import { guideContentContainer } from "./guides.js";
 import { deleteAvatars } from "./upload.js";
@@ -11,6 +12,41 @@ const router = express.Router();
 const TOP_GENRES = 6; // points on the profile genre graph
 const MAX_USERNAME = 50; // size of the database column
 const RECENT_LOGIN_SECONDS = 5 * 60;
+const PEOPLE_LIMIT = 20; // people per search
+const MAX_PLAY_HOURS = 100000;
+
+// GET /users?search=name
+// Names starting with the search come first
+router.get("/", optionalAuth, async (req, res) => {
+  const search = String(req.query.search || "").trim();
+  if (!search) return res.json([]);
+  // These characters have a special meaning in LIKE
+  const pattern = search.replace(/[[%_]/g, "[$&]");
+  try {
+    const pool = await getPool();
+    const { recordset } = await pool.request()
+      .input("start", sql.NVarChar, `${pattern}%`)
+      .input("anywhere", sql.NVarChar, `%${pattern}%`)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
+      .query(`
+        SELECT TOP ${PEOPLE_LIMIT} u.id, u.username, u.display_name, u.avatar_url, u.is_private,
+          CASE WHEN ${canSee("u")} THEN u.status END as status
+        FROM users u
+        WHERE firebase_uid NOT LIKE 'deleted:%'
+        AND (
+          username COLLATE Latin1_General_CI_AI LIKE @anywhere
+          OR display_name COLLATE Latin1_General_CI_AI LIKE @anywhere
+        )
+        ORDER BY
+          CASE WHEN username COLLATE Latin1_General_CI_AI LIKE @start
+            OR display_name COLLATE Latin1_General_CI_AI LIKE @start THEN 0 ELSE 1 END,
+          username
+      `);
+    res.json(recordset);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 // POST /users/register
 router.post("/register", requireAuth, async (req, res) => {
@@ -49,7 +85,7 @@ router.get("/me", requireAuth, async (req, res) => {
     const result = await pool.request()
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query(`
-        SELECT id, username, display_name, avatar_url, bio, status, created_at
+        SELECT id, username, display_name, avatar_url, bio, status, is_private, created_at
         FROM users WHERE firebase_uid = @firebaseUid
       `);
     if (!result.recordset[0]) return res.status(404).json({ error: "User not found" });
@@ -106,6 +142,43 @@ router.patch("/me/username", requireAuth, async (req, res) => {
   }
 });
 
+// PATCH /users/me/privacy
+router.patch("/me/privacy", requireAuth, async (req, res) => {
+  const { isPrivate } = req.body;
+  if (typeof isPrivate !== "boolean") {
+    return res.status(400).json({ error: "isPrivate must be true or false" });
+  }
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("firebaseUid", sql.NVarChar, req.user.uid)
+      .input("isPrivate", sql.Bit, isPrivate)
+      .query(`
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        UPDATE users SET is_private = @isPrivate WHERE firebase_uid = @firebaseUid;
+        -- Going public accepts everyone who was waiting
+        IF @isPrivate = 0
+        BEGIN
+          DECLARE @me UNIQUEIDENTIFIER = (SELECT id FROM users WHERE firebase_uid = @firebaseUid);
+          INSERT INTO user_follows (follower_id, following_id, created_at)
+          SELECT fr.requester_id, fr.target_id, fr.created_at FROM follow_requests fr
+          WHERE fr.target_id = @me
+          AND NOT EXISTS (
+            SELECT 1 FROM user_follows uf
+            WHERE uf.follower_id = fr.requester_id AND uf.following_id = @me
+          );
+          DELETE FROM follow_requests WHERE target_id = @me;
+        END
+        COMMIT;
+      `);
+    if (!result.rowsAffected[0]) return res.status(404).json({ error: "User not found" });
+    res.json({ is_private: isPrivate });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // DELETE /users/me
 // Reviews, replies, published guides and comments stay up as "Deleted user"
 router.delete("/me", requireAuth, async (req, res) => {
@@ -135,6 +208,7 @@ router.delete("/me", requireAuth, async (req, res) => {
         DELETE FROM catalog_entries WHERE user_id = @userId;
         DELETE FROM tag_follows WHERE user_id = @userId;
         DELETE FROM user_follows WHERE follower_id = @userId OR following_id = @userId;
+        DELETE FROM follow_requests WHERE requester_id = @userId OR target_id = @userId;
 
         DELETE FROM likes WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = @userId);
         DELETE FROM playlist_games WHERE playlist_id IN (SELECT id FROM playlists WHERE user_id = @userId);
@@ -184,14 +258,18 @@ async function deleteLogin(uid) {
 }
 
 // GET /users/:id
-router.get("/:id", async (req, res) => {
+// can_see says whether the viewer can open the rest of the profile
+router.get("/:id", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
-        SELECT id, username, display_name, avatar_url, bio, status, created_at
-        FROM users WHERE id = @id AND firebase_uid NOT LIKE 'deleted:%'
+        SELECT u.id, u.username, u.display_name, u.avatar_url, u.bio, u.created_at, u.is_private,
+          CASE WHEN ${canSee("u")} THEN u.status END as status,
+          CAST(CASE WHEN ${canSee("u")} THEN 1 ELSE 0 END AS BIT) as can_see
+        FROM users u WHERE u.id = @id AND firebase_uid NOT LIKE 'deleted:%'
       `);
     if (!result.recordset[0]) return res.status(404).json({ error: "User not found" });
     res.json(result.recordset[0]);
@@ -201,7 +279,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // GET /users/:id/reviews
-router.get("/:id/reviews", async (req, res) => {
+router.get("/:id/reviews", optionalAuth, requireVisible("user"), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -220,7 +298,7 @@ router.get("/:id/reviews", async (req, res) => {
 });
 
 // GET /users/:id/catalog
-router.get("/:id/catalog", async (req, res) => {
+router.get("/:id/catalog", optionalAuth, requireVisible("user"), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -237,14 +315,16 @@ router.get("/:id/catalog", async (req, res) => {
 });
 
 // GET /users/:id/follows
-router.get("/:id/follows", async (req, res) => {
+router.get("/:id/follows", optionalAuth, requireVisible("user"), async (req, res) => {
   try {
     const pool = await getPool();
     // Lists the people on one side of the user's follows
     const list = (person, owner) => pool.request()
       .input("userId", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
-        SELECT u.id, u.username, u.display_name, u.avatar_url, u.status,
+        SELECT u.id, u.username, u.display_name, u.avatar_url, u.is_private,
+          CASE WHEN ${canSee("u")} THEN u.status END as status,
           CASE WHEN EXISTS (
             SELECT 1 FROM user_follows back
             WHERE back.${owner} = uf.${person} AND back.${person} = uf.${owner}
@@ -266,7 +346,7 @@ router.get("/:id/follows", async (req, res) => {
 
 // GET /users/:id/genres
 // The user's most played genres by number of games
-router.get("/:id/genres", async (req, res) => {
+router.get("/:id/genres", optionalAuth, requireVisible("user"), async (req, res) => {
   try {
     const pool = await getPool();
     const { recordset } = await pool.request()
@@ -377,6 +457,32 @@ router.post("/me/catalog", requireAuth, async (req, res) => {
   }
 });
 
+
+// PATCH /users/me/catalog/:gameId
+router.patch("/me/catalog/:gameId", requireAuth, async (req, res) => {
+  const { status, playHours } = req.body;
+  if (!Number.isInteger(playHours) || playHours < 0 || playHours > MAX_PLAY_HOURS) {
+    return res.status(400).json({ error: `Hours must be a whole number from 0 to ${MAX_PLAY_HOURS}` });
+  }
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("firebaseUid", sql.NVarChar, req.user.uid)
+      .input("igdbId", sql.NVarChar, req.params.gameId)
+      .input("status", sql.NVarChar, status)
+      .input("playHours", sql.Int, playHours)
+      .query(`
+        UPDATE catalog_entries
+        SET status = @status, play_hours = @playHours
+        WHERE igdb_id = @igdbId
+        AND user_id = (SELECT id FROM users WHERE firebase_uid = @firebaseUid)
+      `);
+    if (!result.rowsAffected[0]) return res.status(404).json({ error: "Not in your catalog" });
+    res.json({ message: "Catalog entry updated" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 router.delete("/me/catalog/:gameId", requireAuth, async (req, res) => {
   try {

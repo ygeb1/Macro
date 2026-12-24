@@ -11,14 +11,15 @@ unlikePlaylist,
 getUserCatalog,
 } from '../../api'
 import CatalogSelect from '../../components/CatalogSelect'
+import CoverRow from '../../components/CoverRow'
+import NotFound from '../../components/NotFound'
 import { useLogin } from '../../components/useLogin'
 
-function PlaylistPage({ user: currentUser, sqlUser }) {
+function Playlist({ id, user: currentUser, sqlUser }) {
     const nav = useNavigate();
     const { goToLogin } = useLogin()
     const myId = sqlUser?.id
 
-    const { id } = useParams()
     const [playlist, setPlaylist] = useState(null)
     // My catalog status for each game
     const [catalog, setCatalog] = useState({})
@@ -36,7 +37,7 @@ function PlaylistPage({ user: currentUser, sqlUser }) {
         setLikeCount(data.like_count || 0)
         setLiked(!!data.liked_by_me)
     } catch (err) {
-        setError(err.status === 404 ? "This playlist doesn't exist or is private." : `Error: ${err.message}`)
+        setError(err)
     } finally {
         setLoading(false)
     }
@@ -82,9 +83,13 @@ if (loading) return (
     </div>
 )
 
+if (error?.status === 404) return (
+  <NotFound title="Playlist not found" text="This playlist doesn't exist or is private." user={currentUser} sqlUser={sqlUser} />
+)
+
 if (error) return (
     <div className="flex justify-center items-center min-h-screen text-red-400">
-    {error}
+    Error: {error.message}
     </div>
 )
 
@@ -105,38 +110,7 @@ return (
         <div className="-ml-6 -mt-3 mb-4 min-[1360px]:absolute min-[1360px]:left-4 min-[1360px]:m-0 flex items-center z-6 drop-shadow-[0_0_2px_#B68EDA]">
             <Button className="cursor-pointer" onClick={() => nav('/dashboard')}><img className="w-43.75" src={heroImg} /></Button>
         </div>
-        {/* Preview covers grid */}
-        {playlist.games?.length > 0 && (
-            <div className="flex gap-2 mb-6">
-            {playlist.games.slice(0, 4).map((game, /*i*/) => (
-                game.cover_url ? (
-                <img
-                    key={game.id}
-                    src={game.cover_url}
-                    alt={game.title}
-                    className="w-16 h-22 object-cover rounded-lg"
-                    style={{ height: '88px' }}
-                />
-                ) : (
-                <div
-                    key={game.id}
-                    className="w-16 bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-700 text-xs"
-                    style={{ height: '88px' }}
-                >
-                    ?
-                </div>
-                )
-            ))}
-            {playlist.games.length > 4 && (
-                <div
-                className="w-16 bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-500 text-sm font-medium"
-                style={{ height: '88px' }}
-                >
-                +{playlist.games.length - 4}
-                </div>
-            )}
-            </div>
-        )}
+        {playlist.games?.length > 0 && <CoverRow games={playlist.games} />}
 
         <h1 className="text-3xl font-bold text-white mb-2">{playlist.title}</h1>
 
@@ -261,6 +235,12 @@ return (
     </div>
     </div>
 )
+}
+
+// Starts fresh for each playlist
+function PlaylistPage(props) {
+  const { id } = useParams()
+  return <Playlist key={id} id={id} {...props} />
 }
 
 export default PlaylistPage

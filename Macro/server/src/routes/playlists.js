@@ -1,6 +1,7 @@
 import express from "express";
 import sql from "mssql";
 import { getPool, requireAuth, optionalAuth } from "../index.js";
+import { canSee, requireVisible } from "../privacy.js";
 import { updatePlaylistActivity } from "./feed.js";
 
 const router = express.Router();
@@ -25,7 +26,7 @@ router.get("/:id", optionalAuth, async (req, res) => {
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.id = @id
-        AND (p.visibility = 'public' OR u.firebase_uid = @firebaseUid)
+        AND (u.firebase_uid = @firebaseUid OR (p.visibility = 'public' AND ${canSee("u")}))
       `);
 
     if (!playlist.recordset[0]) {
@@ -38,7 +39,7 @@ router.get("/:id", optionalAuth, async (req, res) => {
         SELECT id, igdb_id, position, added_at, title, cover_url
         FROM playlist_games
         WHERE playlist_id = @playlistId
-        ORDER BY position ASC
+        ORDER BY position ASC, added_at ASC
       `);
 
     res.json({
@@ -51,15 +52,20 @@ router.get("/:id", optionalAuth, async (req, res) => {
 });
 
 // GET /playlists/user/:id — get all playlists for a user
+// has_game says whether a playlist already has the game in ?igdbId
 router.get("/user/:id", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("userId", sql.UniqueIdentifier, req.params.id)
       .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
+      .input("igdbId", sql.NVarChar, req.query.igdbId ?? null)
       .query(`
         SELECT
           p.*,
+          CAST(CASE WHEN EXISTS (
+            SELECT 1 FROM playlist_games WHERE playlist_id = p.id AND igdb_id = @igdbId
+          ) THEN 1 ELSE 0 END AS BIT) as has_game,
           u.username, u.display_name,
           (SELECT COUNT(*) FROM playlist_games WHERE playlist_id = p.id) as game_count,
           (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count,
@@ -68,13 +74,13 @@ router.get("/user/:id", optionalAuth, async (req, res) => {
             FROM playlist_games
             WHERE playlist_id = p.id
             AND cover_url IS NOT NULL
-            ORDER BY position ASC
+            ORDER BY position ASC, added_at ASC
             FOR JSON PATH
           ) as cover_previews
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.user_id = @userId
-        AND (p.visibility = 'public' OR u.firebase_uid = @firebaseUid)
+        AND (u.firebase_uid = @firebaseUid OR (p.visibility = 'public' AND ${canSee("u")}))
         ORDER BY p.created_at DESC
       `);
 
@@ -100,16 +106,17 @@ router.post("/", requireAuth, async (req, res) => {
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
-    await pool.request()
+    const { recordset } = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("title", sql.NVarChar, title)
       .input("description", sql.NVarChar, description || null)
       .input("visibility", sql.NVarChar, visibility || "public")
       .query(`
         INSERT INTO playlists (user_id, title, description, visibility)
+        OUTPUT INSERTED.id
         VALUES (@userId, @title, @description, @visibility)
       `);
-    res.status(201).json({ message: "Playlist created" });
+    res.status(201).json({ id: recordset[0].id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -172,9 +179,42 @@ router.delete("/:id", requireAuth, async (req, res) => {
   }
 });
 
+// PATCH /playlists/:id/order
+// Takes the ids of the playlist's games in their new order
+router.patch("/:id/order", requireAuth, async (req, res) => {
+  const { gameIds } = req.body;
+  if (!Array.isArray(gameIds)) return res.status(400).json({ error: "gameIds must be a list" });
+  try {
+    const pool = await getPool();
+    const playlist = await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user.uid)
+      .query(`
+        SELECT p.id FROM playlists p
+        JOIN users u ON p.user_id = u.id
+        WHERE p.id = @id AND u.firebase_uid = @firebaseUid
+      `);
+    if (!playlist.recordset[0]) return res.status(403).json({ error: "Not your playlist" });
+    await pool.request()
+      .input("playlistId", sql.UniqueIdentifier, req.params.id)
+      .input("gameIds", sql.NVarChar, JSON.stringify(gameIds))
+      .query(`
+        UPDATE pg
+        SET position = CAST(new_order.[key] AS INT) + 1
+        FROM playlist_games pg
+        JOIN OPENJSON(@gameIds) new_order ON pg.id = TRY_CAST(new_order.value AS UNIQUEIDENTIFIER)
+        WHERE pg.playlist_id = @playlistId
+      `);
+    res.json({ message: "Order saved" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // POST /playlists/:id/games
+// New games go at the end
 router.post("/:id/games", requireAuth, async (req, res) => {
-  const { igdbId, position, title, coverUrl } = req.body;
+  const { igdbId, title, coverUrl } = req.body;
   try {
     const pool = await getPool();
     const user = await pool.request()
@@ -191,19 +231,25 @@ router.post("/:id/games", requireAuth, async (req, res) => {
       return res.status(403).json({ error: "Not your playlist" });
     }
 
-    await pool.request()
+    const added = await pool.request()
       .input("playlistId", sql.UniqueIdentifier, req.params.id)
       .input("igdbId", sql.NVarChar, igdbId)
-      .input("position", sql.Int, position)
       .input("title", sql.NVarChar, title || null)
       .input("coverUrl", sql.NVarChar, coverUrl || null)
       .query(`
         INSERT INTO playlist_games (playlist_id, igdb_id, position, title, cover_url)
-        VALUES (@playlistId, @igdbId, @position, @title, @coverUrl)
+        OUTPUT INSERTED.*
+        SELECT @playlistId, @igdbId, COALESCE(MAX(position), 0) + 1, @title, @coverUrl
+        FROM playlist_games WITH (UPDLOCK, HOLDLOCK)
+        WHERE playlist_id = @playlistId
+        HAVING COUNT(CASE WHEN igdb_id = @igdbId THEN 1 END) = 0
       `);
+    if (added.rowsAffected[0] === 0) {
+      return res.status(409).json({ error: "This game is already in the playlist" });
+    }
 
     await updatePlaylistActivity(pool, req.params.id, { gameAdded: true });
-    res.status(201).json({ message: "Game added to playlist" });
+    res.status(201).json(added.recordset[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -237,7 +283,7 @@ router.delete("/:id/games/:gameId", requireAuth, async (req, res) => {
 });
 
 // POST /playlists/:id/like
-router.post("/:id/like", requireAuth, async (req, res) => {
+router.post("/:id/like", requireAuth, requireVisible("playlist"), async (req, res) => {
   try {
     const pool = await getPool();
     const user = await pool.request()

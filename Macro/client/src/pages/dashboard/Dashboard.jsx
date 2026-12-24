@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import {
   getFriendsFeed,
   getFollowingFeed,
@@ -10,12 +11,18 @@ import Header from '../../components/header/header'
 import Radio from '../../components/radio/radio'
 import Loader from '../../components/loader/Loader'
 import LoginPrompt from '../../components/LoginPrompt'
+import Welcome from './Welcome'
 import PlaylistCard from '../../components/PlaylistCard'
 
 const CAROUSEL_TITLES = {
   trending: 'Trending Games',
   mixed: 'Trending & Top New Releases',
   top_rated: 'Top New Releases',
+}
+
+const EMPTY_LINKS = {
+  following: { to: '/profile?tab=following', label: 'Choose genres' },
+  friends: { to: '/search?tab=people', label: 'Find people' },
 }
 
 const LOGIN_MESSAGES = {
@@ -32,6 +39,14 @@ function EmptyState({ tab }) {
   return (
     <div className="text-center py-16">
       <p className="text-zinc-600">{messages[tab]}</p>
+      {EMPTY_LINKS[tab] && (
+        <Link
+          to={EMPTY_LINKS[tab].to}
+          className="inline-block mt-5 px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors"
+        >
+          {EMPTY_LINKS[tab].label}
+        </Link>
+      )}
     </div>
   )
 }
@@ -172,6 +187,12 @@ function Dashboard({ user, sqlUser}) {
   return (
     <div className="min-h-screen bg-[#0e0a15]">
       <Header radio={<Radio activeTab={activeTab} onTabChange={handleTabChange} />} user={user} sqlUser={sqlUser}/>
+
+      {!signedIn && activeTab === 'home' && (
+        <div className="max-w-6xl mx-auto px-4 pt-6">
+          <Welcome />
+        </div>
+      )}
 
       {home && (
         <div className="max-w-6xl mx-auto px-4 pt-6 space-y-10 empty:hidden">

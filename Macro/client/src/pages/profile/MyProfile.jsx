@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { heroImg, } from '../../assets/assets.js'
 import {
   getMe,
@@ -8,7 +8,12 @@ import {
   getUserReviews,
   getPlaylists,
   getUserFollows,
-  removeCatalogEntry,
+  getFollowRequests,
+  acceptFollowRequest,
+  declineFollowRequest,
+  removeFollower,
+  updateReview,
+  deleteReview,
   getMyGuides,
   deleteGuide,
 } from '../../api'
@@ -20,6 +25,12 @@ import GenreGraph from '../../components/genregraph/GenreGraph'
 import Avatar from '../../components/Avatar'
 import AvatarUpload from '../../components/AvatarUpload'
 import UserList from '../../components/UserList'
+import LockIcon from '../../components/LockIcon'
+import CatalogCover from '../../components/CatalogCover'
+import CatalogDialog from '../../components/CatalogDialog'
+import FollowedTags from '../../components/FollowedTags'
+import ReviewForm from '../../components/ReviewForm'
+import { useMessages } from '../../components/messagesContext'
 
 
 const STATUS_LABELS = {
@@ -41,20 +52,28 @@ const VISIBILITY_STYLES = {
   private: 'bg-yellow-900/20 text-yellow-500 border-yellow-900/40',
 }
 
+const TABS = ['catalog', 'reviews', 'guides', 'playlists', 'friends', 'followers', 'following']
+
+const SMALL_BUTTON = 'flex-1 px-3 py-1.5 text-xs rounded-lg transition-colors cursor-pointer'
+
 function MyProfile({ onProfileUpdate }) {
   const nav = useNavigate();
+  const [searchParams] = useSearchParams()
+  const { confirm, showMessage, showError } = useMessages()
   const [profile, setProfile] = useState(null)
   const [catalog, setCatalog] = useState([])
   const [reviews, setReviews] = useState([])
   const [playlists, setPlaylists] = useState([])
   const [follows, setFollows] = useState({ followers: [], following: [] })
+  const [requests, setRequests] = useState([])
   const [guides, setGuides] = useState([])
-  const [activeTab, setActiveTab] = useState('catalog')
+  const [activeTab, setActiveTab] = useState(TABS.find(tab => tab === searchParams.get('tab')) || 'catalog')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
   const [uploading, setUploading] = useState(false)
   const [creatingPlaylist, setCreatingPlaylist] = useState(false)
+  const [editingEntry, setEditingEntry] = useState(null)
 
   // Edit form state
   const [editing, setEditing] = useState(false)
@@ -71,13 +90,14 @@ function MyProfile({ onProfileUpdate }) {
         const me = await getMe()
         setProfile(me)
 
-        const [catalogData, reviewsData, playlistsData, followsData, guidesData] =
+        const [catalogData, reviewsData, playlistsData, followsData, guidesData, requestsData] =
           await Promise.all([
             getUserCatalog(me.id),
             getUserReviews(me.id),
             getPlaylists(me.id),
             getUserFollows(me.id),
             getMyGuides(),
+            getFollowRequests(),
           ])
 
         setCatalog(catalogData)
@@ -85,6 +105,7 @@ function MyProfile({ onProfileUpdate }) {
         setPlaylists(playlistsData)
         setFollows(followsData)
         setGuides(guidesData)
+        setRequests(requestsData)
       } catch (err) {
         setError(err.message)
       } finally {
@@ -135,23 +156,62 @@ function MyProfile({ onProfileUpdate }) {
     setCreatingPlaylist(false)
   }
 
-  async function handleRemoveFromCatalog(igdbId) {
-    if (!confirm('Remove this game from your catalog?')) return
+  async function handleEditReview(id, rating, body) {
+    await updateReview(id, rating, body)
+    setReviews(prev => prev.map(r => (r.id === id ? { ...r, rating, body } : r)))
+  }
+
+  async function handleDeleteReview(id) {
+    const confirmed = await confirm({
+      title: 'Delete your review?',
+      text: "Its likes and replies will be deleted too. This can't be undone.",
+      button: 'Delete',
+    })
+    if (!confirmed) return
     try {
-      await removeCatalogEntry(igdbId)
-      setCatalog(prev => prev.filter(e => e.igdb_id !== igdbId))
-    } catch (err) {
-      alert(err.message)
+      await deleteReview(id)
+      setReviews(prev => prev.filter(r => r.id !== id))
+      showMessage('Review deleted')
+    } catch {
+      showError("Your review wasn't deleted. Please try again.")
+    }
+  }
+
+  async function handleRequest(person, accept) {
+    try {
+      await (accept ? acceptFollowRequest(person.id) : declineFollowRequest(person.id))
+      setRequests(prev => prev.filter(r => r.id !== person.id))
+      if (accept) setFollows(await getUserFollows(profile.id))
+    } catch {
+      showError("That didn't work. Please try again.")
+    }
+  }
+
+  async function handleRemoveFollower(person) {
+    const confirmed = await confirm({
+      title: `Remove @${person.username}?`,
+      text: profile.is_private
+        ? "They won't be able to see your posts, and need to ask to follow you again."
+        : 'They can follow you again while your account is public.',
+      button: 'Remove',
+    })
+    if (!confirmed) return
+    try {
+      await removeFollower(person.id)
+      setFollows(await getUserFollows(profile.id))
+    } catch {
+      showError("That didn't work. Please try again.")
     }
   }
 
   async function handleDeleteGuide(guideId) {
-    if (!confirm('Delete this guide? This cannot be undone.')) return
+    if (!(await confirm({ title: 'Delete this guide?', text: "This can't be undone.", button: 'Delete' }))) return
     try {
       await deleteGuide(guideId)
       setGuides(prev => prev.filter(g => g.id !== guideId))
-    } catch (err) {
-      alert(err.message)
+      showMessage('Guide deleted')
+    } catch {
+      showError("The guide wasn't deleted. Please try again.")
     }
   }
 
@@ -271,7 +331,10 @@ function MyProfile({ onProfileUpdate }) {
                   <h1 className="text-xl sm:text-2xl font-bold text-white wrap-anywhere">
                     {profile.display_name || profile.username}
                   </h1>
-                  <span className="text-zinc-500 text-sm">@{profile.username}</span>
+                  <span className="flex items-center gap-1.5 text-zinc-500 text-sm">
+                    @{profile.username}
+                    {profile.is_private && <LockIcon />}
+                  </span>
                   {profile.status && (
                     <span className="text-sm text-[#B68EDA] bg-purple-900/30 px-3 py-1 rounded-full">
                       {profile.status}
@@ -338,7 +401,7 @@ function MyProfile({ onProfileUpdate }) {
 
         {/* Tabs */}
         <div className="lg:col-start-2 flex gap-1 overflow-x-auto">
-          {['catalog', 'reviews', 'guides', 'playlists', ...Object.keys(people)].map(tab => (
+          {TABS.map(tab => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -349,6 +412,11 @@ function MyProfile({ onProfileUpdate }) {
               }`}
             >
               {tab}
+              {tab === 'followers' && requests.length > 0 && (
+                <span className="ml-1.5 text-xs bg-purple-700 text-white px-1.5 py-0.5 rounded-full normal-case">
+                  {requests.length} new
+                </span>
+              )}
               {tab === 'guides' && draftGuides.length > 0 && (
                 <span className="ml-1.5 text-xs bg-zinc-700 text-zinc-400 px-1.5 py-0.5 rounded-full">
                   {draftGuides.length} draft{draftGuides.length !== 1 ? 's' : ''}
@@ -381,29 +449,7 @@ function MyProfile({ onProfileUpdate }) {
                     {label} ({entries.length})
                   </h3>
                   <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-6 xl:grid-cols-8 gap-3">
-                    {entries.map(entry => (
-                      <div key={entry.id} className="relative group">
-                        <Link to={`/games/${entry.igdb_id}`}>
-                          {entry.cover_url ? (
-                            <img
-                              src={entry.cover_url}
-                              alt={entry.title}
-                              className="w-full aspect-[3/4] object-cover rounded-lg hover:opacity-80 transition-opacity"
-                            />
-                          ) : (
-                            <div className="aspect-[3/4] bg-purple-900/20 rounded-lg flex items-center justify-center text-zinc-600 text-xs text-center p-1">
-                              {entry.title || entry.igdb_id}
-                            </div>
-                          )}
-                        </Link>
-                        <button
-                          onClick={() => handleRemoveFromCatalog(entry.igdb_id)}
-                          className="absolute top-1 right-1 w-5 h-5 bg-red-900/80 text-white rounded-full text-xs hidden group-hover:flex items-center justify-center"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
+                    {entries.map(entry => <CatalogCover key={entry.id} entry={entry} onEdit={setEditingEntry} />)}
                   </div>
                 </div>
               )
@@ -423,31 +469,7 @@ function MyProfile({ onProfileUpdate }) {
               <p className="text-zinc-500 text-sm">No reviews yet.</p>
             ) : (
               reviews.map(review => (
-                <div
-                  key={review.id}
-                  className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <Link
-                      to={`/games/${review.igdb_id}`}
-                      className="text-[#B68EDA] font-medium hover:underline"
-                    >
-                      {review.title || `Game #${review.igdb_id}`}
-                    </Link>
-                    {review.rating && (
-                      <span className="text-white font-bold">
-                        {review.rating}
-                        <span className="text-zinc-500 text-sm">/10</span>
-                      </span>
-                    )}
-                  </div>
-                  {review.body && (
-                    <p className="text-zinc-300 text-sm leading-relaxed">{review.body}</p>
-                  )}
-                  <p className="text-zinc-600 text-xs mt-2">
-                    {new Date(review.created_at).toLocaleDateString()}
-                  </p>
-                </div>
+                <MyReview key={review.id} review={review} onEdit={handleEditReview} onDelete={handleDeleteReview} />
               ))
             )}
           </div>
@@ -574,9 +596,122 @@ function MyProfile({ onProfileUpdate }) {
 
         {/* Friends, followers and following tabs */}
         {people[activeTab] && (
-          <UserList users={people[activeTab]} emptyText={EMPTY_PEOPLE[activeTab]} />
+          <div className="space-y-6">
+            {activeTab === 'followers' && requests.length > 0 && (
+              <div className="pb-6 space-y-4 border-b border-purple-900/30">
+                <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">
+                  Follow requests ({requests.length})
+                </h3>
+                <UserList
+                  users={requests}
+                  renderActions={person => (
+                    <>
+                      <button type="button" onClick={() => handleRequest(person, true)} className={`${SMALL_BUTTON} text-white bg-purple-700 hover:bg-purple-800`}>
+                        Accept
+                      </button>
+                      <button type="button" onClick={() => handleRequest(person, false)} className={`${SMALL_BUTTON} text-zinc-300 bg-zinc-800 hover:bg-zinc-700`}>
+                        Decline
+                      </button>
+                    </>
+                  )}
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">
+                {activeTab} ({people[activeTab].length})
+              </h3>
+              <Link
+                to="/search?tab=people"
+                className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors"
+              >
+                Find people
+              </Link>
+            </div>
+            <UserList
+              users={people[activeTab]}
+              emptyText={EMPTY_PEOPLE[activeTab]}
+              renderActions={activeTab === 'followers' ? person => (
+                <button type="button" onClick={() => handleRemoveFollower(person)} className={`${SMALL_BUTTON} text-zinc-400 bg-zinc-800 hover:text-red-400 hover:bg-red-900/20`}>
+                  Remove follower
+                </button>
+              ) : undefined}
+            />
+            {activeTab === 'following' && (
+              <div className="pt-4 border-t border-purple-900/30">
+                <h3 className="text-sm font-semibold text-zinc-400 uppercase tracking-wider">Your Feed</h3>
+                <p className="mt-1 mb-6 text-sm text-zinc-500">
+                  Your Feed shows posts about games that match these.
+                </p>
+                <FollowedTags />
+              </div>
+            )}
+          </div>
+        )}
+        {editingEntry && (
+          <CatalogDialog
+            entry={editingEntry}
+            onSaved={saved => {
+              setCatalog(prev => prev.map(e => (e.id === saved.id ? saved : e)))
+              setEditingEntry(null)
+            }}
+            onRemoved={removed => {
+              setCatalog(prev => prev.filter(e => e.id !== removed.id))
+              setEditingEntry(null)
+            }}
+            onClose={() => setEditingEntry(null)}
+          />
         )}
       </div>
+    </div>
+  )
+}
+
+function MyReview({ review, onEdit, onDelete }) {
+  const [editing, setEditing] = useState(false)
+
+  return (
+    <div className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30">
+      <div className="flex items-center justify-between mb-2">
+        <Link
+          to={`/games/${review.igdb_id}`}
+          className="text-[#B68EDA] font-medium hover:underline"
+        >
+          {review.title || `Game #${review.igdb_id}`}
+        </Link>
+        {review.rating && !editing && (
+          <span className="text-white font-bold">
+            {review.rating}
+            <span className="text-zinc-500 text-sm">/10</span>
+          </span>
+        )}
+      </div>
+      {editing ? (
+        <ReviewForm
+          review={review}
+          button="Save"
+          onSubmit={async (rating, body) => {
+            await onEdit(review.id, rating, body)
+            setEditing(false)
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      ) : (
+        <>
+          {review.body && (
+            <p className="text-zinc-300 text-sm leading-relaxed wrap-anywhere">{review.body}</p>
+          )}
+          <div className="flex items-center gap-4 mt-2 text-xs text-zinc-600">
+            <span className="mr-auto">{new Date(review.created_at).toLocaleDateString()}</span>
+            <button type="button" onClick={() => setEditing(true)} className="hover:text-[#B68EDA] transition-colors cursor-pointer">
+              Edit
+            </button>
+            <button type="button" onClick={() => onDelete(review.id)} className="hover:text-red-400 transition-colors cursor-pointer">
+              Delete
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }

@@ -149,6 +149,7 @@ import feedRouter from "./routes/feed.js";
 import followsRouter from "./routes/follows.js";
 import guidesRouter from "./routes/guides.js";
 import uploadRouter from "./routes/upload.js";
+import notificationsRouter from "./routes/notifications.js";
 import { keepNicknamesFresh } from "./gameSearch.js";
 import { keepCatalogFresh } from "./catalogUpdate.js";
  
@@ -163,6 +164,7 @@ app.use("/playlists", playlistsRouter);
 app.use("/feed", feedRouter);
 app.use("/follows", followsRouter);
 app.use("/upload", uploadRouter);
+app.use("/notifications", notificationsRouter);
 
 keepNicknamesFresh();
 keepCatalogFresh(gamesContainer);

@@ -3,6 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import Header from '../../components/header/header'
 import GamePicker from '../../components/GamePicker'
 import LeaveDialog from '../../components/LeaveDialog'
+import { useMessages } from '../../components/messagesContext'
 import useLeaveWarning from '../../components/useLeaveWarning'
 import {
   getGuide,
@@ -24,6 +25,8 @@ const BLOCK_TYPES = [
   { type: 'divider', label: 'Divider', icon: '—' },
 ]
 
+const SAVE_FAILED = "Your guide didn't save. Please try again."
+
 const CALLOUT_VARIANTS = ['tip', 'warning', 'note', 'important']
 
 function generateId() {
@@ -42,6 +45,7 @@ function parseVideoUrl(url) {
 
 // Individual block editors 
 function BlockEditor({ block, onChange, onDelete, onMoveUp, onMoveDown }) {
+  const { showError } = useMessages()
   const [videoUrl, setVideoUrl] = useState('')
   const [videoError, setVideoError] = useState('')
   const [uploading, setUploading] = useState(false)
@@ -59,8 +63,8 @@ function BlockEditor({ block, onChange, onDelete, onMoveUp, onMoveDown }) {
       const url = await uploadImage(file, 'review')
       await new Promise(r => setTimeout(r, 2000))
       update({ url })
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError("The image didn't upload. Please try again.")
     } finally {
       setUploading(false)
     }
@@ -369,6 +373,7 @@ function ChapterEditor({ chapter, onChange, onDelete, onMoveUp, onMoveDown }) {
 
 // Main editor 
 function GuideEditor( {user, sqlUser}) {
+  const { confirm, showMessage, showError } = useMessages()
   const { id } = useParams()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -427,8 +432,8 @@ function GuideEditor( {user, sqlUser}) {
       await saveGuideContent(guideId, chapters)
       setSaved(prev => ({ ...prev, chapters }))
       setLastSaved(new Date())
-    } catch (err) {
-      if (!silent) alert(err.message)
+    } catch {
+      if (!silent) showError(SAVE_FAILED)
     } finally {
       if (!silent) setSaving(false)
     }
@@ -453,7 +458,7 @@ function GuideEditor( {user, sqlUser}) {
 
   async function handleCreate() {
     if (!title.trim() || !igdbId) {
-      alert('Please enter a title and choose a game')
+      showError('Please enter a title and choose a game.')
       return
     }
     setSaving(true)
@@ -471,8 +476,8 @@ function GuideEditor( {user, sqlUser}) {
       await saveGuideContent(newId, chapters)
       setSaved(prev => ({ ...prev, chapters }))
       navigate(`/guides/${newId}/edit`, { replace: true })
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError(SAVE_FAILED)
     } finally {
       setSaving(false)
     }
@@ -488,9 +493,9 @@ function GuideEditor( {user, sqlUser}) {
       setSaved(prev => ({ ...prev, title, summary }))
       setVisibility('public')
       setLastSaved(new Date())
-      alert('Guide published!')
-    } catch (err) {
-      alert(err.message)
+      showMessage('Guide published')
+    } catch {
+      showError(SAVE_FAILED)
     } finally {
       setSaving(false)
     }
@@ -508,8 +513,8 @@ function GuideEditor( {user, sqlUser}) {
       await saveGuideContent(guideId, chapters)
       setSaved(prev => ({ ...prev, chapters }))
       setLastSaved(new Date())
-    } catch (err) {
-      alert(err.message)
+    } catch {
+      showError(SAVE_FAILED)
     } finally {
       setSaving(false)
     }
@@ -527,9 +532,11 @@ function GuideEditor( {user, sqlUser}) {
     setChapters(prev => prev.map((c, i) => i === index ? chapter : c))
   }
 
-  function deleteChapter(index) {
-    if (!confirm('Delete this chapter?')) return
-    setChapters(prev => prev.filter((_, i) => i !== index))
+  async function deleteChapter(index) {
+    const { id: chapterId, title: chapterTitle } = chapters[index]
+    const confirmed = await confirm({ title: `Delete ${chapterTitle || 'this chapter'}?`, button: 'Delete' })
+    if (!confirmed) return
+    setChapters(prev => prev.filter(c => c.id !== chapterId))
   }
 
   function moveChapter(index, direction) {

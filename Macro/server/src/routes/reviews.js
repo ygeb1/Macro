@@ -1,6 +1,7 @@
 import express from "express";
 import sql from "mssql";
-import { getPool, requireAuth } from "../index.js";
+import { getPool, optionalAuth, requireAuth } from "../index.js";
+import { canSee, requireVisible } from "../privacy.js";
 import { logActivity, getGameActivityFields } from "./feed.js";
 
 const router = express.Router();
@@ -16,9 +17,13 @@ async function updateLikeCount(pool, reviewId) {
     `);
 }
 
+const isValidRating = rating => Number.isInteger(rating) && rating >= 1 && rating <= 10;
+
 // POST /reviews  (body contains igdbId)
+// Each person can review a game once
 router.post("/", requireAuth, async (req, res) => {
   const { igdbId, rating, body, title, coverUrl } = req.body;
+  if (!isValidRating(rating)) return res.status(400).json({ error: "Choose a rating from 1 to 10" });
   try {
     const pool = await getPool();
     const user = await pool.request()
@@ -36,8 +41,15 @@ router.post("/", requireAuth, async (req, res) => {
       .query(`
         INSERT INTO reviews (user_id, igdb_id, rating, body, title, cover_url)
         OUTPUT INSERTED.id
-        VALUES (@userId, @igdbId, @rating, @body, @title, @coverUrl)
+        SELECT @userId, @igdbId, @rating, @body, @title, @coverUrl
+        WHERE NOT EXISTS (
+          SELECT 1 FROM reviews WITH (UPDLOCK, HOLDLOCK)
+          WHERE user_id = @userId AND igdb_id = @igdbId
+        )
       `);
+    if (!insertResult.recordset[0]) {
+      return res.status(409).json({ error: "You already reviewed this game" });
+    }
 
     const reviewId = insertResult.recordset[0].id;
 
@@ -60,13 +72,14 @@ router.post("/", requireAuth, async (req, res) => {
 // PATCH /reviews/:id
 router.patch("/:id", requireAuth, async (req, res) => {
   const { rating, body } = req.body;
+  if (!isValidRating(rating)) return res.status(400).json({ error: "Choose a rating from 1 to 10" });
   try {
     const pool = await getPool();
     const user = await pool.request()
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
-    await pool.request()
+    const result = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .input("userId", sql.UniqueIdentifier, userId)
       .input("rating", sql.Int, rating)
@@ -76,6 +89,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
         SET rating = @rating, body = @body, updated_at = GETUTCDATE()
         WHERE id = @id AND user_id = @userId
       `);
+    if (!result.rowsAffected[0]) return res.status(404).json({ error: "Review not found" });
     res.json({ message: "Review updated" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -90,10 +104,25 @@ router.delete("/:id", requireAuth, async (req, res) => {
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
-    await pool.request()
+    const review = await pool.request()
       .input("id", sql.UniqueIdentifier, req.params.id)
       .input("userId", sql.UniqueIdentifier, userId)
-      .query("DELETE FROM reviews WHERE id = @id AND user_id = @userId");
+      .query("SELECT id FROM reviews WHERE id = @id AND user_id = @userId");
+    if (!review.recordset[0]) return res.status(404).json({ error: "Review not found" });
+    await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .query(`
+        SET XACT_ABORT ON;
+        BEGIN TRANSACTION;
+        -- A review can't be deleted while it has likes or replies
+        DELETE FROM likes
+        WHERE review_id = @id
+        OR reply_id IN (SELECT id FROM replies WHERE review_id = @id);
+        DELETE FROM activity_log WHERE review_id = @id;
+        DELETE FROM replies WHERE review_id = @id;
+        DELETE FROM reviews WHERE id = @id;
+        COMMIT;
+      `);
     res.json({ message: "Review deleted" });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -101,7 +130,7 @@ router.delete("/:id", requireAuth, async (req, res) => {
 });
 
 // POST /reviews/:id/like
-router.post("/:id/like", requireAuth, async (req, res) => {
+router.post("/:id/like", requireAuth, requireVisible("review"), async (req, res) => {
   try {
     const pool = await getPool();
     const user = await pool.request()
@@ -163,11 +192,12 @@ router.post("/:id/like", requireAuth, async (req, res) => {
 
 
 // GET /reviews/:id/replies
-router.get("/:id/replies", async (req, res) => {
+router.get("/:id/replies", optionalAuth, requireVisible("review"), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input("reviewId", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user?.uid ?? null)
       .query(`
         SELECT 
           rep.*, 
@@ -177,6 +207,7 @@ router.get("/:id/replies", async (req, res) => {
         FROM replies rep
         JOIN users u ON rep.user_id = u.id
         WHERE rep.review_id = @reviewId
+        AND ${canSee("u")}
         ORDER BY rep.created_at ASC
       `);
 
@@ -188,8 +219,10 @@ router.get("/:id/replies", async (req, res) => {
 });
 
 // POST /reviews/:id/replies
-router.post("/:id/replies", requireAuth, async (req, res) => {
-  const { body, parentReplyId } = req.body;
+router.post("/:id/replies", requireAuth, requireVisible("review"), async (req, res) => {
+  const { parentReplyId } = req.body;
+  const body = req.body.body?.trim();
+  if (!body) return res.status(400).json({ error: "Write something first" });
   try {
     const pool = await getPool();
     const user = await pool.request()

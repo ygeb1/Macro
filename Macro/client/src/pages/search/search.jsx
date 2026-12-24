@@ -1,53 +1,34 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { getGames } from '../../api'
+import { useGameSearch, usePeopleSearch } from '../../components/useSearch'
 import Header from '../../components/header/header'
 import SearchIcon from '../../components/header/SearchIcon'
+import UserList from '../../components/UserList'
+
+const URL_DELAY_MS = 400
+const TABS = { games: 'Games', people: 'People' }
+const HINTS = {
+  games: { title: 'Search for a game', text: 'Type a game name to find it in the catalog' },
+  people: { title: 'Search for people', text: 'Type a username or display name' },
+}
 
 function Search({ user, sqlUser }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const [query, setQuery] = useState(searchParams.get('q') || '')
-  const [results, setResults] = useState([])
-  const [loading, setLoading] = useState(false)
-  const [searched, setSearched] = useState(false)
-  const debounceRef = useRef(null)
+  const [tab, setTab] = useState(searchParams.get('tab') === 'people' ? 'people' : 'games')
+  const search = query.trim()
+  const gameSearch = useGameSearch(tab === 'games' ? search : '')
+  const peopleSearch = usePeopleSearch(tab === 'people' ? search : '')
+  const { results, resultsFor, message } = tab === 'games' ? gameSearch : peopleSearch
+  const shown = search ? results : []
 
-  const runSearch = useCallback(async (q) => {
-    if (!q.trim()) return
-    setLoading(true)
-    setSearched(true)
-    try {
-      const data = await getGames(q)
-      setResults(data)
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  // Run search on initial load if there's a query param
+  // Replaces the page in the history so Back leaves the search
   useEffect(() => {
-    const q = searchParams.get('q')
-    if (q) runSearch(q)
-  }, [runSearch])
-
-  // Debounce search as user types
-  useEffect(() => {
-    if (!query.trim()) {
-      setResults([])
-      setSearched(false)
-      return
-    }
-
-    clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => {
-      runSearch(query)
-      setSearchParams({ q: query })
-    }, 400)
-
-    return () => clearTimeout(debounceRef.current)
-  }, [query, runSearch, setSearchParams])
+    const next = { ...(search && { q: search }), ...(tab === 'people' && { tab }) }
+    if (new URLSearchParams(next).toString() === searchParams.toString()) return
+    const timer = setTimeout(() => setSearchParams(next, { replace: true }), URL_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [search, tab, searchParams, setSearchParams])
 
   function formatDate(timestamp) {
     if (!timestamp) return null
@@ -60,29 +41,22 @@ function Search({ user, sqlUser }) {
       <div className="max-w-4xl mx-auto px-6 py-10">
 
         {/* Search input */}
-        <div className="relative mb-8 text-[#B68EDA]">
+        <div className="relative mb-4 text-[#B68EDA]">
           <SearchIcon className="absolute left-5 top-1/2 -translate-y-1/2 w-6 h-6 pointer-events-none" />
           <input
             type="text"
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Search games..."
+            placeholder={`Search ${tab}...`}
+            aria-label={`Search ${tab}`}
             autoFocus
             className="w-full pl-14 pr-32 py-4 text-lg bg-linear-to-br from-[#1f152e] to-[#160f20] border border-purple-900/40 rounded-xl text-white placeholder-zinc-600 focus:outline-none focus:border-purple-500 transition-colors"
           />
-          {loading && (
-            <div className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 text-sm">
-              Searching...
-            </div>
-          )}
-          {query && !loading && (
+          {query && (
             <button
-              onClick={() => {
-                setQuery('')
-                setResults([])
-                setSearched(false)
-                setSearchParams({})
-              }}
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
               className="absolute right-4 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 transition-colors text-xl"
             >
               ×
@@ -90,20 +64,41 @@ function Search({ user, sqlUser }) {
           )}
         </div>
 
+        <div className="flex gap-2 mb-8">
+          {Object.entries(TABS).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setTab(value)}
+              aria-pressed={tab === value}
+              className={`px-4 py-2 text-sm font-semibold rounded-lg border transition-colors cursor-pointer ${
+                tab === value
+                  ? 'bg-purple-700 border-purple-500/50 text-white'
+                  : 'border-purple-900/40 text-[#B68EDA] hover:border-purple-500/60'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         {/* Results */}
-        {searched && !loading && results.length === 0 && (
-          <p className="text-zinc-500 text-center py-12">
-            No games found for "{query}"
+        {search && message && (
+          <p role="status" className={`text-zinc-500 wrap-anywhere ${shown.length > 0 ? 'text-sm mb-4' : 'text-center py-12'}`}>
+            {message}
           </p>
         )}
 
-        {results.length > 0 && (
+        {shown.length > 0 && (
           <>
-            <p className="text-zinc-500 text-sm mb-4">
-              {results.length} result{results.length !== 1 ? 's' : ''} for "{query}"
-            </p>
+            {!message && (
+              <p className="text-zinc-500 text-sm mb-4 wrap-anywhere">
+                {shown.length} result{shown.length !== 1 ? 's' : ''} for "{resultsFor}"
+              </p>
+            )}
+            {tab === 'people' && <UserList users={shown} />}
             <div className="space-y-3">
-              {results.map(game => (
+              {tab === 'games' && shown.map(game => (
                 <Link
                   key={game.id}
                   to={`/games/${game.igdb_id}`}
@@ -158,11 +153,11 @@ function Search({ user, sqlUser }) {
           </>
         )}
 
-        {!searched && (
+        {!search && (
           <div className="text-center py-16">
-            <p className="text-zinc-600 text-lg mb-2">Search for a game</p>
+            <p className="text-zinc-600 text-lg mb-2">{HINTS[tab].title}</p>
             <p className="text-zinc-700 text-sm">
-              Type a game name to find it in the catalog
+              {HINTS[tab].text}
             </p>
           </div>
         )}

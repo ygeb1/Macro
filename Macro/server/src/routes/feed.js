@@ -2,6 +2,7 @@ import express from "express";
 import sql from "mssql";
 import { getPool, requireAuth, optionalAuth, gamesContainer } from "../index.js";
 import { igdbQuery } from "../igdb.js";
+import { canSee } from "../privacy.js";
 
 const router = express.Router();
 const PAGE_SIZE = 10;
@@ -56,7 +57,9 @@ const REVIEW_JOINS = `
 const VISIBLE_ITEMS = `
         (al.type != 'like' OR r.id IS NOT NULL)
         AND (al.type != 'reply' OR rep.id IS NOT NULL)
-        AND (al.type != 'guide_publish' OR g.visibility = 'public')`;
+        AND (al.type != 'guide_publish' OR g.visibility = 'public')
+        AND ${canSee("u", "@userId")}
+        AND (ru.id IS NULL OR ${canSee("ru", "@userId")})`;
 const PLAYLIST_COLUMNS = `
           p.title as playlist_title,
           p.id as playlist_id,
@@ -66,7 +69,7 @@ const PLAYLIST_COLUMNS = `
             FROM playlist_games
             WHERE playlist_id = p.id
             AND cover_url IS NOT NULL
-            ORDER BY position ASC
+            ORDER BY position ASC, added_at ASC
             FOR JSON PATH
           ) as playlist_cover_previews_json`;
 const VISIBLE_PLAYLISTS = `
@@ -166,14 +169,17 @@ export async function updatePlaylistActivity(pool, playlistId, { gameAdded }) {
 }
 
 // Helper: the most liked public playlists
-async function getPopularPlaylists(pool) {
-  const { recordset } = await pool.request().query(`
+async function getPopularPlaylists(pool, userId) {
+  const { recordset } = await pool.request()
+    .input("userId", sql.UniqueIdentifier, userId)
+    .query(`
         SELECT TOP ${POPULAR_PLAYLISTS} p.id, p.title, p.description, u.username, u.display_name,
           (SELECT COUNT(*) FROM likes WHERE playlist_id = p.id) as like_count,
           ${PLAYLIST_COLUMNS}
         FROM playlists p
         JOIN users u ON p.user_id = u.id
         WHERE p.visibility = 'public'
+        AND ${canSee("u", "@userId")}
         AND (SELECT COUNT(DISTINCT igdb_id) FROM playlist_games WHERE playlist_id = p.id) >= ${POPULAR_PLAYLIST_GAMES}
         ORDER BY like_count DESC,
           (SELECT MAX(added_at) FROM playlist_games WHERE playlist_id = p.id) DESC
@@ -623,7 +629,7 @@ router.get("/trending", optionalAuth, async (req, res) => {
   try {
     const pool = await getPool();
     const userId = req.user ? await getUserId(pool, req.user.uid) : null;
-    const playlists = page === 0 ? await getPopularPlaylists(pool) : [];
+    const playlists = page === 0 ? await getPopularPlaylists(pool, userId) : [];
 
     // get user's followed tags for boost calculation
     const tagResult = await pool.request()

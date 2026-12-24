@@ -1,19 +1,30 @@
 import { useState } from 'react'
-import { addToCatalog } from '../api'
+import { addToCatalog, removeCatalogEntry } from '../api'
 import { CATALOG_STATUSES } from '../catalogStatuses'
+import { useMessages } from './messagesContext'
+
+const REMOVE = 'remove'
 
 // Saves the game to the catalog as soon as a status is picked
 function CatalogSelect({ game, status = '', onSaved }) {
+  const { confirm } = useMessages()
   const [saving, setSaving] = useState('')
   const [failed, setFailed] = useState(false)
 
   async function handleChange(e) {
     const newStatus = e.target.value
+    const removing = newStatus === REMOVE
+    if (removing && !(await confirm({
+      title: 'Remove from your catalog?',
+      text: `${game.title} and its hours will be removed.`,
+      button: 'Remove',
+    }))) return
     setSaving(newStatus)
     setFailed(false)
     try {
-      await addToCatalog(game.igdb_id, newStatus, 0, game.title, game.cover_url)
-      onSaved(game.igdb_id, newStatus)
+      if (removing) await removeCatalogEntry(game.igdb_id)
+      else await addToCatalog(game.igdb_id, newStatus, 0, game.title, game.cover_url)
+      onSaved(game.igdb_id, removing ? '' : newStatus)
     } catch {
       setFailed(true)
     } finally {
@@ -36,6 +47,7 @@ function CatalogSelect({ game, status = '', onSaved }) {
         {CATALOG_STATUSES.map(s => (
           <option key={s.value} value={s.value}>{s.label}</option>
         ))}
+        {status && <option value={REMOVE}>Remove</option>}
       </select>
       {failed && <p role="alert" className="mt-1 text-xs text-red-400">Couldn&apos;t save</p>}
     </div>

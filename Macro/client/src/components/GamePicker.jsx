@@ -1,14 +1,15 @@
 import { useState } from 'react'
-import useGameSearch from './useGameSearch'
+import { useGameSearch } from './useSearch'
 
-export default function GamePicker({ onSelect }) {
+// Games in addedIds can't be picked again
+export default function GamePicker({ onSelect, label = 'Game', addedIds = [] }) {
   const [query, setQuery] = useState('')
   const search = query.trim()
-  const { games, message } = useGameSearch(search)
+  const { results: games, message } = useGameSearch(search)
 
   return (
     <div className="p-4 bg-[#160f20] rounded-xl border border-purple-900/20">
-      <label htmlFor="game-search" className="block text-xs text-zinc-500 mb-1">Game</label>
+      <label htmlFor="game-search" className="block text-xs text-zinc-500 mb-1">{label}</label>
       <input
         id="game-search"
         type="text"
@@ -30,7 +31,8 @@ export default function GamePicker({ onSelect }) {
               <button
                 type="button"
                 onClick={() => onSelect(game)}
-                className="w-full flex items-center gap-3 p-2 rounded-lg text-left hover:bg-purple-500/10 transition-colors"
+                disabled={addedIds.includes(game.igdb_id)}
+                className="w-full flex items-center gap-3 p-2 rounded-lg text-left enabled:hover:bg-purple-500/10 transition-colors"
               >
                 {game.cover_url ? (
                   <img src={game.cover_url} alt="" className="w-8 h-11 shrink-0 object-cover rounded" />
@@ -42,6 +44,9 @@ export default function GamePicker({ onSelect }) {
                   <span className="shrink-0 text-xs text-zinc-500">
                     {new Date(game.release_date * 1000).getUTCFullYear()}
                   </span>
+                )}
+                {addedIds.includes(game.igdb_id) && (
+                  <span className="ml-auto shrink-0 text-xs text-purple-300">✓ Added</span>
                 )}
               </button>
             </li>

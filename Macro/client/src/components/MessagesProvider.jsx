@@ -3,12 +3,13 @@ import Dialog from './Dialog'
 import { MessagesContext } from './messagesContext'
 
 const MESSAGE_MS = 4000
+const UNDO_MS = 8000
 
 function MessagesProvider({ children }) {
   const [message, setMessage] = useState(null)
   const [question, setQuestion] = useState(null)
 
-  const showMessage = useCallback(text => setMessage({ text }), [])
+  const showMessage = useCallback((text, onUndo) => setMessage({ text, onUndo }), [])
   const showError = useCallback(text => setMessage({ text, failed: true }), [])
   const confirm = useCallback(
     details => new Promise(resolve => setQuestion({ ...details, resolve })),
@@ -17,7 +18,7 @@ function MessagesProvider({ children }) {
 
   useEffect(() => {
     if (!message) return
-    const timer = setTimeout(() => setMessage(null), MESSAGE_MS)
+    const timer = setTimeout(() => setMessage(null), message.onUndo ? UNDO_MS : MESSAGE_MS)
     return () => clearTimeout(timer)
   }, [message])
 
@@ -37,6 +38,18 @@ function MessagesProvider({ children }) {
             message.failed ? 'bg-red-950 border-red-500/50' : 'bg-[#2a1a3f] border-purple-500/50'
           }`}>
             {message.text}
+            {message.onUndo && (
+              <button
+                type="button"
+                onClick={() => {
+                  message.onUndo()
+                  setMessage(null)
+                }}
+                className="ml-4 text-[#d9b8f5] underline underline-offset-2 hover:text-white pointer-events-auto cursor-pointer"
+              >
+                Undo
+              </button>
+            )}
           </p>
         )}
       </div>

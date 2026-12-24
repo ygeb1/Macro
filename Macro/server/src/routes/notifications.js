@@ -64,7 +64,7 @@ router.get("/", requireAuth, async (req, res) => {
           UNION ALL
           SELECT gc.id, CASE WHEN g.author_id = @me THEN 'guide_comment' ELSE 'comment_reply' END,
             gc.user_id, gc.created_at,
-            g.title, LEFT(gc.body, 200), NULL, NULL, NULL, NULL, g.id
+            g.title, LEFT(gc.body, 200), NULL, NULL, gc.id, NULL, g.id
           FROM guide_comments gc
           JOIN guides g ON gc.guide_id = g.id
           LEFT JOIN guide_comments parent ON gc.parent_comment_id = parent.id

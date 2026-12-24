@@ -5,7 +5,7 @@ const SCROLL_SPEED = 10
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max)
 
-// Drag and drop for a vertical list of equally tall rows
+// Drag and drop for a vertical list
 export function useDragSort(count, onMove) {
   const listRef = useRef(null)
   const stopRef = useRef(null)
@@ -15,8 +15,11 @@ export function useDragSort(count, onMove) {
 
   function startDrag(e, from) {
     if (e.button !== 0 || count < 2 || stopRef.current) return
-    const [first, second] = listRef.current.children
-    const step = second.offsetTop - first.offsetTop
+    const rows = [...listRef.current.children].map(({ offsetTop: top, offsetHeight: height }) =>
+      ({ top, bottom: top + height, middle: top + height / 2 }))
+    const row = rows[from]
+    // How far the other rows move to make room
+    const step = row.bottom - row.top + rows[1].top - rows[0].bottom
     const startY = e.clientY + window.scrollY
     const listeners = new AbortController()
     const { signal } = listeners
@@ -24,9 +27,13 @@ export function useDragSort(count, onMove) {
     let to = from
     let frame
 
+    // Keeps the drag going over embedded videos
+    e.currentTarget.setPointerCapture(e.pointerId)
+
     function update() {
-      const offset = clamp(pointerY + window.scrollY - startY, -from * step, (count - 1 - from) * step)
-      to = from + Math.round(offset / step)
+      const offset = clamp(pointerY + window.scrollY - startY, rows[0].top - row.top, rows.at(-1).bottom - row.bottom)
+      const isAbove = ({ middle }, i) => (i < from ? middle <= row.top + offset : i > from && middle <= row.bottom + offset)
+      to = rows.filter(isAbove).length
       setDrag({ from, to, offset, step })
     }
 

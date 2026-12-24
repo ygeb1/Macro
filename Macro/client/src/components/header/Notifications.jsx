@@ -19,7 +19,7 @@ function getLink(n) {
   if (n.type === 'follow') return `/users/${n.user_id}`
   if (n.type === 'follow_request') return '/profile?tab=followers'
   if (n.playlist_id) return `/playlists/${n.playlist_id}`
-  if (n.guide_id) return `/guides/${n.guide_id}`
+  if (n.guide_id) return `/guides/${n.guide_id}${n.reply_id ? `?comment=${n.reply_id}` : ''}`
   return `/games/${n.igdb_id}?review=${n.review_id}${n.reply_id ? `&reply=${n.reply_id}` : ''}`
 }
 

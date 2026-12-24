@@ -4,11 +4,13 @@ import Header from '../../components/header/header'
 import GamePicker from '../../components/GamePicker'
 import LeaveDialog from '../../components/LeaveDialog'
 import { useMessages } from '../../components/messagesContext'
+import { UNPUBLISH_QUESTION } from '../../components/unpublishQuestion'
 import useLeaveWarning from '../../components/useLeaveWarning'
 import {
   getGuide,
   createGuide,
   updateGuide,
+  unpublishGuide,
   saveGuideContent,
   uploadImage,
 } from '../../api'
@@ -396,6 +398,7 @@ function GuideEditor( {user, sqlUser}) {
   // The game is fixed once saved or when opened from a game page
   const canChangeGame = !guideId && !searchParams.get('igdbId')
 
+  const isPublished = visibility === 'public'
   const hasChanges = title !== saved.title
     || summary !== saved.summary
     || igdbId !== saved.igdbId
@@ -493,7 +496,7 @@ function GuideEditor( {user, sqlUser}) {
       setSaved(prev => ({ ...prev, title, summary }))
       setVisibility('public')
       setLastSaved(new Date())
-      showMessage('Guide published')
+      showMessage(isPublished ? 'Guide updated' : 'Guide published')
     } catch {
       showError(SAVE_FAILED)
     } finally {
@@ -515,6 +518,20 @@ function GuideEditor( {user, sqlUser}) {
       setLastSaved(new Date())
     } catch {
       showError(SAVE_FAILED)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleUnpublish() {
+    if (!(await confirm(UNPUBLISH_QUESTION))) return
+    setSaving(true)
+    try {
+      await unpublishGuide(guideId)
+      setVisibility('draft')
+      showMessage('Guide moved to your drafts')
+    } catch {
+      showError("The guide wasn't unpublished. Please try again.")
     } finally {
       setSaving(false)
     }
@@ -569,11 +586,11 @@ function GuideEditor( {user, sqlUser}) {
             ← Back
           </button>
           <span className={`text-xs px-2 py-1 rounded-full ${
-            visibility === 'public'
+            isPublished
               ? 'bg-green-900/30 text-green-400'
               : 'bg-zinc-800 text-zinc-500'
           }`}>
-            {visibility === 'public' ? 'Published' : 'Draft'}
+            {isPublished ? 'Published' : 'Draft'}
           </span>
           {lastSaved && (
             <span className="text-zinc-600 text-xs">
@@ -584,18 +601,18 @@ function GuideEditor( {user, sqlUser}) {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={handleSaveDraft}
+            onClick={isPublished ? handleUnpublish : handleSaveDraft}
             disabled={saving}
             className="px-4 py-2 text-sm text-zinc-300 bg-zinc-800 rounded-lg hover:bg-zinc-700 disabled:opacity-50"
           >
-            {saving ? 'Saving...' : 'Save draft'}
+            {saving ? 'Saving...' : isPublished ? 'Unpublish' : 'Save draft'}
           </button>
           <button
             onClick={handlePublish}
             disabled={saving || !guideId}
             className="px-4 py-2 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 disabled:opacity-50"
           >
-            {visibility === 'public' ? 'Update' : 'Publish'}
+            {isPublished ? 'Update' : 'Publish'}
           </button>
         </div>
       </div>

@@ -30,14 +30,15 @@ router.post("/", requireAuth, async (req, res) => {
       .input("firebaseUid", sql.NVarChar, req.user.uid)
       .query("SELECT id FROM users WHERE firebase_uid = @firebaseUid");
     const userId = user.recordset[0].id;
+    const game = await getGameActivityFields(igdbId);
 
     const insertResult = await pool.request()
       .input("userId", sql.UniqueIdentifier, userId)
       .input("igdbId", sql.NVarChar, igdbId)
       .input("rating", sql.Int, rating)
       .input("body", sql.NVarChar, body)
-      .input("title", sql.NVarChar, title || null)
-      .input("coverUrl", sql.NVarChar, coverUrl || null)
+      .input("title", sql.NVarChar, game.gameTitle || title || null)
+      .input("coverUrl", sql.NVarChar, game.gameCoverUrl || coverUrl || null)
       .query(`
         INSERT INTO reviews (user_id, igdb_id, rating, body, title, cover_url)
         OUTPUT INSERTED.id
@@ -58,7 +59,7 @@ router.post("/", requireAuth, async (req, res) => {
       type: 'review',
       igdbId,
       reviewId,
-      ...await getGameActivityFields(igdbId),
+      ...game,
     });
 
     res.status(201).json({ message: "Review created" });

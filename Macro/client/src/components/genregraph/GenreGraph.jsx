@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getUserGenres } from '../../api'
+import { labelLines, spread } from './genreLabels'
 
 const WIDTH = 380
 const HEIGHT = 264
@@ -21,24 +22,6 @@ function polygon(radii) {
     .map((radius, i) => point(i, radii.length, radius))
     .map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`)
     .join(' ')
-}
-
-
-function spread(genres) {
-  const half = Math.ceil(genres.length / 2)
-  return genres.slice(0, half).flatMap((genre, i) => [genre, genres[i + half]]).filter(Boolean)
-}
-
-// Shortens and wraps long genre names
-function labelLines(name) {
-  const words = name.replace(/\s*[(/].*$/, '').split(' ')
-  const lines = ['']
-  for (const word of words) {
-    const joined = `${lines.at(-1)} ${word}`.trim()
-    if (lines.at(-1) && joined.length > 12) lines.push(word)
-    else lines[lines.length - 1] = joined
-  }
-  return lines
 }
 
 function GenreLabel({ genre, index, count }) {

@@ -24,6 +24,7 @@ async function getUserId(pool, firebaseUid) {
 }
 
 // GET /guides — browse guides 
+// Asking for one author returns all of their guides
 router.get("/", optionalAuth, async (req, res) => {
   const { search, igdbId, userId, page = 0 } = req.query;
   const PAGE_SIZE = 10;
@@ -59,8 +60,8 @@ router.get("/", optionalAuth, async (req, res) => {
       request.input("userId", sql.UniqueIdentifier, userId);
     }
 
-    query += ` ORDER BY g.created_at DESC
-      OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY`;
+    query += ` ORDER BY g.created_at DESC`;
+    if (!userId) query += ` OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY`;
 
     const result = await request.query(query);
     res.json(result.recordset);
@@ -185,6 +186,14 @@ router.post("/", requireAuth, async (req, res) => {
   }
 });
 
+// Helper: publishing again doesn't add another feed item
+async function wasLogged(pool, guideId) {
+  const { recordset } = await pool.request()
+    .input("guideId", sql.UniqueIdentifier, guideId)
+    .query("SELECT TOP 1 id FROM activity_log WHERE guide_id = @guideId AND type = 'guide_publish'");
+  return recordset.length > 0;
+}
+
 // PATCH /guides/:id — update metadata 
 router.patch("/:id", requireAuth, async (req, res) => {
   const { title, summary, coverImageUrl, visibility } = req.body;
@@ -223,7 +232,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
       `);
 
     // log activity when publishing for the first time
-    if (!wasPublished && isNowPublic) {
+    if (!wasPublished && isNowPublic && !(await wasLogged(pool, req.params.id))) {
       await logActivity(pool, {
         userId,
         type: 'guide_publish',
@@ -233,6 +242,26 @@ router.patch("/:id", requireAuth, async (req, res) => {
     }
 
     res.json({ message: "Guide updated" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /guides/:id/unpublish — back to a draft
+router.post("/:id/unpublish", requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input("id", sql.UniqueIdentifier, req.params.id)
+      .input("firebaseUid", sql.NVarChar, req.user.uid)
+      .query(`
+        UPDATE guides SET visibility = 'draft'
+        WHERE id = @id
+        AND visibility = 'public'
+        AND author_id = (SELECT id FROM users WHERE firebase_uid = @firebaseUid)
+      `);
+    if (!result.rowsAffected[0]) return res.status(404).json({ error: "Guide not found" });
+    res.json({ message: "Guide unpublished" });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

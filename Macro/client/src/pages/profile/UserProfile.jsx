@@ -17,6 +17,7 @@ import PlaylistCard from '../../components/PlaylistCard'
 import { useLogin } from '../../components/useLogin'
 import { useMessages } from '../../components/messagesContext'
 import CatalogCover from '../../components/CatalogCover'
+import ProfileReview from '../../components/ProfileReview'
 import NotFound from '../../components/NotFound'
 import LockIcon from '../../components/LockIcon'
 import GenreGraph from '../../components/genregraph/GenreGraph'
@@ -332,35 +333,7 @@ function UserProfile({ id, user: currentUser, sqlUser }) {
             {reviews.length === 0 ? (
               <p className="text-zinc-500 text-sm">No reviews yet.</p>
             ) : (
-              reviews.map(review => (
-                <div
-                  key={review.id}
-                  className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <Link
-                      to={`/games/${review.igdb_id}`}
-                      className="text-[#B68EDA] font-medium hover:underline"
-                    >
-                      {review.title || `Game #${review.igdb_id}`}
-                    </Link>
-                    {review.rating && (
-                      <span className="text-white font-bold">
-                        {review.rating}
-                        <span className="text-zinc-500 text-sm">/10</span>
-                      </span>
-                    )}
-                  </div>
-                  {review.body && (
-                    <p className="text-zinc-300 text-sm leading-relaxed">
-                      {review.body}
-                    </p>
-                  )}
-                  <p className="text-zinc-600 text-xs mt-2">
-                    {new Date(review.created_at).toLocaleDateString()}
-                  </p>
-                </div>
-              ))
+              reviews.map(review => <ProfileReview key={review.id} review={review} />)
             )}
           </div>
         )}

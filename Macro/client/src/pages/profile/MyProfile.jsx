@@ -16,6 +16,7 @@ import {
   deleteReview,
   getMyGuides,
   deleteGuide,
+  unpublishGuide,
 } from '../../api'
 import { logout } from '../../auth'
 import {Button} from "@material-tailwind/react";
@@ -26,10 +27,13 @@ import Avatar from '../../components/Avatar'
 import AvatarUpload from '../../components/AvatarUpload'
 import UserList from '../../components/UserList'
 import LockIcon from '../../components/LockIcon'
+import ProfileMenu from '../../components/ProfileMenu'
 import CatalogCover from '../../components/CatalogCover'
 import CatalogDialog from '../../components/CatalogDialog'
 import FollowedTags from '../../components/FollowedTags'
-import ReviewForm from '../../components/ReviewForm'
+import ProfileReview from '../../components/ProfileReview'
+import ShareDialog from '../../components/share/ShareDialog'
+import { UNPUBLISH_QUESTION } from '../../components/unpublishQuestion'
 import { useMessages } from '../../components/messagesContext'
 
 
@@ -74,6 +78,8 @@ function MyProfile({ onProfileUpdate }) {
   const [uploading, setUploading] = useState(false)
   const [creatingPlaylist, setCreatingPlaylist] = useState(false)
   const [editingEntry, setEditingEntry] = useState(null)
+  // reviewId is empty when sharing the profile
+  const [sharing, setSharing] = useState(null)
 
   // Edit form state
   const [editing, setEditing] = useState(false)
@@ -212,6 +218,17 @@ function MyProfile({ onProfileUpdate }) {
       showMessage('Guide deleted')
     } catch {
       showError("The guide wasn't deleted. Please try again.")
+    }
+  }
+
+  async function handleUnpublishGuide(guideId) {
+    if (!(await confirm(UNPUBLISH_QUESTION))) return
+    try {
+      await unpublishGuide(guideId)
+      setGuides(prev => prev.map(g => (g.id === guideId ? { ...g, visibility: 'draft' } : g)))
+      showMessage('Guide moved to your drafts')
+    } catch {
+      showError("The guide wasn't unpublished. Please try again.")
     }
   }
 
@@ -374,27 +391,15 @@ function MyProfile({ onProfileUpdate }) {
             )}
           </div>
 
-          {/* Edit, settings and logout buttons */}
           {!editing && (
-            <div className="w-full sm:w-auto shrink-0 flex sm:flex-col gap-2">
+            <div className="w-full pl-30 -mt-2 sm:w-auto sm:pl-0 sm:mt-0 shrink-0 flex gap-2">
               <button
-                onClick={startEditing}
-                className="flex-auto sm:flex-none px-3 sm:px-4 py-2 text-sm whitespace-nowrap text-white bg-zinc-700 rounded-lg hover:bg-zinc-600 transition-colors cursor-pointer"
+                onClick={() => setSharing({})}
+                className="h-9 px-5 text-sm text-white bg-purple-700 rounded-lg hover:bg-purple-800 transition-colors cursor-pointer"
               >
-                Edit Profile
+                Share
               </button>
-              <Link
-                to="/settings"
-                className="flex-auto sm:flex-none px-3 sm:px-4 py-2 text-sm whitespace-nowrap text-center text-zinc-400 border border-zinc-700 rounded-lg hover:text-white hover:border-zinc-500 transition-colors"
-              >
-                Settings
-              </Link>
-              <button
-                onClick={handleLogout}
-                className="flex-auto sm:flex-none px-3 sm:px-4 py-2 text-sm whitespace-nowrap text-zinc-400 border border-zinc-700 rounded-lg hover:text-red-400 hover:border-red-900/60 hover:bg-red-900/10 transition-colors cursor-pointer"
-              >
-                Log out
-              </button>
+              <ProfileMenu onEdit={startEditing} onLogout={handleLogout} />
             </div>
           )}
         </div>
@@ -469,7 +474,7 @@ function MyProfile({ onProfileUpdate }) {
               <p className="text-zinc-500 text-sm">No reviews yet.</p>
             ) : (
               reviews.map(review => (
-                <MyReview key={review.id} review={review} onEdit={handleEditReview} onDelete={handleDeleteReview} />
+                <ProfileReview key={review.id} review={review} onEdit={handleEditReview} onDelete={handleDeleteReview} onShare={() => setSharing({ reviewId: review.id })} />
               ))
             )}
           </div>
@@ -523,6 +528,7 @@ function MyProfile({ onProfileUpdate }) {
                       key={guide.id}
                       guide={guide}
                       isOwner
+                      onUnpublish={handleUnpublishGuide}
                       onDelete={handleDeleteGuide}
                     />
                   ))}
@@ -648,6 +654,15 @@ function MyProfile({ onProfileUpdate }) {
             )}
           </div>
         )}
+        {sharing && (
+          <ShareDialog
+            user={profile}
+            catalog={catalog}
+            reviews={reviews}
+            reviewId={sharing.reviewId}
+            onClose={() => setSharing(null)}
+          />
+        )}
         {editingEntry && (
           <CatalogDialog
             entry={editingEntry}
@@ -667,57 +682,8 @@ function MyProfile({ onProfileUpdate }) {
   )
 }
 
-function MyReview({ review, onEdit, onDelete }) {
-  const [editing, setEditing] = useState(false)
-
-  return (
-    <div className="bg-[#1a1025] rounded-xl p-5 border border-purple-900/30">
-      <div className="flex items-center justify-between mb-2">
-        <Link
-          to={`/games/${review.igdb_id}`}
-          className="text-[#B68EDA] font-medium hover:underline"
-        >
-          {review.title || `Game #${review.igdb_id}`}
-        </Link>
-        {review.rating && !editing && (
-          <span className="text-white font-bold">
-            {review.rating}
-            <span className="text-zinc-500 text-sm">/10</span>
-          </span>
-        )}
-      </div>
-      {editing ? (
-        <ReviewForm
-          review={review}
-          button="Save"
-          onSubmit={async (rating, body) => {
-            await onEdit(review.id, rating, body)
-            setEditing(false)
-          }}
-          onCancel={() => setEditing(false)}
-        />
-      ) : (
-        <>
-          {review.body && (
-            <p className="text-zinc-300 text-sm leading-relaxed wrap-anywhere">{review.body}</p>
-          )}
-          <div className="flex items-center gap-4 mt-2 text-xs text-zinc-600">
-            <span className="mr-auto">{new Date(review.created_at).toLocaleDateString()}</span>
-            <button type="button" onClick={() => setEditing(true)} className="hover:text-[#B68EDA] transition-colors cursor-pointer">
-              Edit
-            </button>
-            <button type="button" onClick={() => onDelete(review.id)} className="hover:text-red-400 transition-colors cursor-pointer">
-              Delete
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
 // Guide card component 
-function GuideCard({ guide, isOwner, onDelete }) {
+function GuideCard({ guide, isOwner, onUnpublish, onDelete }) {
   return (
     <div className="bg-[#1a1025] rounded-xl border border-purple-900/30 hover:border-purple-900/50 transition-colors overflow-hidden">
       <div className="flex items-start gap-4 p-4">
@@ -767,7 +733,7 @@ function GuideCard({ guide, isOwner, onDelete }) {
           )}
 
           {/* Stats and actions */}
-          <div className="flex items-center gap-4 mt-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3">
             <span className="text-zinc-600 text-xs">
               {new Date(guide.updated_at || guide.created_at).toLocaleDateString()}
             </span>
@@ -783,19 +749,24 @@ function GuideCard({ guide, isOwner, onDelete }) {
             )}
 
             {isOwner && (
-              <div className="flex items-center gap-2 ml-auto">
+              <div className="flex items-center gap-3 ml-auto">
                 <Link
                   to={`/guides/${guide.id}/edit`}
                   className="text-xs text-zinc-500 hover:text-[#B68EDA] transition-colors"
                 >
                   Edit
                 </Link>
-                {guide.visibility !== 'public' && (
-                  <span className="text-zinc-700">·</span>
+                {onUnpublish && (
+                  <button
+                    onClick={() => onUnpublish(guide.id)}
+                    className="text-xs text-zinc-500 hover:text-[#B68EDA] transition-colors cursor-pointer"
+                  >
+                    Unpublish
+                  </button>
                 )}
                 <button
                   onClick={() => onDelete(guide.id)}
-                  className="text-xs text-zinc-600 hover:text-red-400 transition-colors"
+                  className="text-xs text-zinc-500 hover:text-red-400 transition-colors cursor-pointer"
                 >
                   Delete
                 </button>

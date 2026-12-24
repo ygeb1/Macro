@@ -8,6 +8,7 @@ import { useLogin } from '../useLogin'
 import HeaderSearch from './HeaderSearch'
 import Notifications from './Notifications'
 import SearchIcon from './SearchIcon'
+import { LOGOUT_ITEM, MENU_ITEM, MENU_LIST } from '../menuStyles'
 import {
   Menu,
   MenuHandler,
@@ -16,9 +17,6 @@ import {
   Button,
 } from "@material-tailwind/react";
 
-const MENU_ITEM = 'px-3 py-2.5 rounded-lg text-left text-[#d9c3ee] font-semibold hover:bg-purple-500/20 hover:text-white focus:bg-purple-500/20 focus:text-white active:bg-purple-500/30 active:text-white'
-// The before: line separates it from the other items
-const LOGOUT_ITEM = "relative mt-3 before:content-[''] before:absolute before:inset-x-1 before:-top-1.5 before:h-px before:bg-purple-500/25 hover:bg-red-900/30 hover:text-red-300 focus:bg-red-900/30 focus:text-red-300"
 const ACCOUNT_BUTTON = 'flex items-center rounded-xl border transition-colors cursor-pointer font-semibold text-sm lg:text-base'
 const BAR_STYLE = 'bg-linear-to-br from-[#1f152e]/40 to-[#8726B7]/1 border border-gray-300/10 rounded-xl'
 
@@ -93,7 +91,7 @@ function Header({ radio, user, sqlUser, hideSearch, confirmLogout }) {
                   </svg>
                 </button>
               </MenuHandler>
-              <MenuList className="z-30 min-w-44 p-1.5 bg-[#1a1025] border border-purple-500/30 rounded-xl shadow-xl shadow-black/50">
+              <MenuList className={MENU_LIST}>
                 <MenuItem className={MENU_ITEM} onClick={() => nav('/profile')}>Profile</MenuItem>
                 <MenuItem className={MENU_ITEM} onClick={() => nav('/settings')}>Settings</MenuItem>
                 <MenuItem className={MENU_ITEM} onClick={() => nav('/dashboard')}>Home</MenuItem>

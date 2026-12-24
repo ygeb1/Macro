@@ -20,6 +20,7 @@ import {
 } from '../../api'
 import Header from '../../components/header/header'
 import ReviewForm from '../../components/ReviewForm'
+import ShareDialog from '../../components/share/ShareDialog'
 import PostText from '../../components/PostText'
 import NotFound from '../../components/NotFound'
 import CatalogSelect from '../../components/CatalogSelect'
@@ -89,7 +90,7 @@ function TagButton({ label, following, onClick, variant = 'purple' }) {
 }
 
 // Review card, highlighted when opened from the feed
-function ReviewCard({ review, signedIn, currentUserId, onLike, onEdit, onDelete, linked, linkedReplyId }) {
+function ReviewCard({ review, signedIn, currentUserId, onLike, onEdit, onDelete, onShare, linked, linkedReplyId }) {
   const isMine = review.user_id === currentUserId
   const [editing, setEditing] = useState(false)
   const [showReplies, setShowReplies] = useState(false)
@@ -239,8 +240,14 @@ function ReviewCard({ review, signedIn, currentUserId, onLike, onEdit, onDelete,
         {isMine && !editing && (
           <>
             <button
-              onClick={() => setEditing(true)}
+              onClick={onShare}
               className="ml-auto text-zinc-500 hover:text-purple-400 text-xs transition-colors"
+            >
+              Share
+            </button>
+            <button
+              onClick={() => setEditing(true)}
+              className="text-zinc-500 hover:text-purple-400 text-xs transition-colors"
             >
               Edit
             </button>
@@ -328,6 +335,7 @@ function Game({ id, user, sqlUser }) {
   const [editingHours, setEditingHours] = useState(false)
 
   const [showPlaylistDialog, setShowPlaylistDialog] = useState(false)
+  const [sharedReviews, setSharedReviews] = useState(null)
 
   const [guides, setGuides] = useState([])
 
@@ -858,6 +866,7 @@ function Game({ id, user, sqlUser }) {
                     onLike={handleLikeReview}
                     onEdit={handleEditReview}
                     onDelete={handleDeleteReview}
+                    onShare={() => setSharedReviews([{ ...review, title: game.title, cover_url: game.cover_url }])}
                     linked={review.id === searchParams.get('review')}
                     linkedReplyId={review.id === searchParams.get('review') ? searchParams.get('reply') : null}
                   />
@@ -872,6 +881,14 @@ function Game({ id, user, sqlUser }) {
           </div>
         </div>
       </div>
+      {sharedReviews && (
+        <ShareDialog
+          user={currentUser}
+          reviews={sharedReviews}
+          reviewId={sharedReviews[0].id}
+          onClose={() => setSharedReviews(null)}
+        />
+      )}
       {/* Guides */}
       {guides.length > 0 && (
         <div className="max-w-6xl mx-auto px-6 pb-8">

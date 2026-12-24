@@ -204,6 +204,8 @@ export const saveGuideContent = (id, chapters) =>
     method: "PATCH",
     body: JSON.stringify({ chapters }),
   });
+export const unpublishGuide = (id) =>
+  request(`/guides/${id}/unpublish`, { method: "POST" });
 export const deleteGuide = (id) =>
   request(`/guides/${id}`, { method: "DELETE" });
 export const likeGuide = (id) =>

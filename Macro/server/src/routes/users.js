@@ -3,7 +3,7 @@ import sql from "mssql";
 import { getAuth } from "firebase-admin/auth";
 import { gamesContainer, getPool, optionalAuth, requireAuth } from "../index.js";
 import { canSee, requireVisible } from "../privacy.js";
-import { logActivity } from "./feed.js";
+import { getGameActivityFields, logActivity } from "./feed.js";
 import { guideContentContainer } from "./guides.js";
 import { deleteAvatars } from "./upload.js";
 
@@ -278,6 +278,17 @@ router.get("/:id", optionalAuth, async (req, res) => {
   }
 });
 
+// Helper: older reviews were saved without the game's title and cover
+async function fillInGame(review) {
+  if (review.title && review.cover_url) return review;
+  const game = await getGameActivityFields(review.igdb_id);
+  return {
+    ...review,
+    title: review.title || game.gameTitle,
+    cover_url: review.cover_url || game.gameCoverUrl,
+  };
+}
+
 // GET /users/:id/reviews
 router.get("/:id/reviews", optionalAuth, requireVisible("user"), async (req, res) => {
   try {
@@ -291,7 +302,7 @@ router.get("/:id/reviews", optionalAuth, requireVisible("user"), async (req, res
         WHERE r.user_id = @userId
         ORDER BY r.created_at DESC
       `);
-    res.json(result.recordset);
+    res.json(await Promise.all(result.recordset.map(fillInGame)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

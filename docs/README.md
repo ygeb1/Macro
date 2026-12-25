@@ -18,7 +18,7 @@
 
 <br>
 
-Macro is an online video game catalog that keeps track of all of the your video games. With your game history being split across many platforms, Macro is a home for it all. Log what you've played, see what your friends are playing, and see what others think all in one place.
+Macro is an online video game catalog that keeps track of all of your video games. With your game history being split across many platforms, Macro is a home for it all. Log what you've played, see what your friends are playing, and see what others think all in one place.
 
 <p>
   <img src="images/showcase.webp" alt="The Macro home page on a laptop, showing trending games, next to a playlist on a phone" width="100%">
@@ -96,7 +96,7 @@ Macro is an online video game catalog that keeps track of all of the your video 
 | [`Macro/server`](../Macro/server) | The API |
 | [`Macro/scripts`](../Macro/scripts) | Imports games from IGDB |
 
-Pushing to `main` builds and redeploys the site and the API.
+Pushing to `main` rebuilds and deploys the site and the API.
 
 ## Team
 

@@ -18,7 +18,7 @@
 
 <br>
 
-Macro is an online video game catalog that keeps track of all of the your video games. With game history being split across many platforms, Macro is a home for it all. Log what you've played, see what your friends are playing, and see what others think all in one place.
+Macro is an online video game catalog that keeps track of all of the your video games. With your game history being split across many platforms, Macro is a home for it all. Log what you've played, see what your friends are playing, and see what others think all in one place.
 
 <p>
   <img src="images/showcase.webp" alt="The Macro home page on a laptop, showing trending games, next to a playlist on a phone" width="100%">
@@ -83,12 +83,6 @@ Macro is an online video game catalog that keeps track of all of the your video 
     </td>
   </tr>
 </table>
-
-### There's also
-
-- **Home:** trending games, top new releases, and the most anticipated games.
-- **For You and Following:** posts picked from games you're interested in and the people you follow.
-- **Private accounts:** approve who can see your activity.
 
 ## How it works
 

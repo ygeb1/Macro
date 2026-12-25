@@ -1,6 +1,7 @@
 import { getToken } from "./auth";
 
 const BASE_URL = import.meta.env.VITE_API_URL;
+const RETRY_DELAYS_MS = [1500, 4000];
 
 async function authHeaders() {
   const token = await getToken();
@@ -16,13 +17,27 @@ export function warmUp() {
   fetch(`${BASE_URL}/warmup`).catch(() => {});
 }
 
-async function request(path, options = {}) {
+async function send(path, options) {
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
     headers: await authHeaders(),
   });
   if (!res.ok) throw apiError(res.status);
   return res.json();
+}
+
+// Retries page loads while the server wakes up
+async function request(path, options = {}) {
+  const delays = options.method ? [] : RETRY_DELAYS_MS;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send(path, options);
+    } catch (err) {
+      const temporary = !err.status || err.status >= 500;
+      if (!temporary || attempt >= delays.length) throw err;
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+    }
+  }
 }
 
 function apiError(status, message) {

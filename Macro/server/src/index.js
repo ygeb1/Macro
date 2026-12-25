@@ -27,6 +27,7 @@ export const gamesContainer = cosmosClient
 //  SQL DB
 // Azure SQL takes up to a minute to resume after idling
 const SQL_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000];
+const SQL_QUERY_TIMEOUT_MS = 60 * 1000; // the first queries after a resume are slow
 const SQL_IDLE_CHECK_MS = 15 * 60 * 1000; // re-check the database after this long unused
 const SQL_TRANSIENT_CODES = ["ETIMEOUT", "ESOCKET", "ECONNRESET", "ECONNCLOSED"];
 
@@ -39,14 +40,18 @@ function isTransientSqlError(err) {
   const inner = original?.errors?.[0] ?? original;
   return Boolean(err?.isTransient || inner?.isTransient) ||
     SQL_TRANSIENT_CODES.includes(err?.code) ||
-    /not currently available/i.test(err?.message); // Azure SQL is still resuming
+    // Azure SQL is still resuming
+    /not currently available|acquire a connection/i.test(err?.message);
 }
 
 async function wakeSql() {
   for (let attempt = 0; ; attempt++) {
     try {
       if (!sqlPool) {
-        const pool = new sql.ConnectionPool(process.env.SQL_CONNECTION_STRING);
+        const pool = new sql.ConnectionPool({
+          ...sql.ConnectionPool.parseConnectionString(process.env.SQL_CONNECTION_STRING),
+          requestTimeout: SQL_QUERY_TIMEOUT_MS,
+        });
         pool.on("error", err => console.error("SQL pool error:", err.message));
         try {
           await pool.connect();

@@ -112,6 +112,7 @@ export async function optionalAuth(req, res, next) {
 
 // App 
 const app = express();
+app.use(hideErrors);
 app.use(express.json());
 const allowedOrigins = [
   "http://localhost:5173",
@@ -133,6 +134,7 @@ app.use(cors({
 
 app.get("/health", (req, res) => res.json({ ok: true }));
 
+app.use(limitVisitors);
 
 app.get("/warmup", async (req, res) => {
   try {
@@ -148,6 +150,8 @@ app.get("/warmup", async (req, res) => {
 import gamesRouter from "./routes/games.js";
 import usersRouter from "./routes/users.js";
 import reviewsRouter from "./routes/reviews.js";
+import { limitVisitors } from "./visitorLimit.js";
+import { handleErrors, hideErrors } from "./hideErrors.js";
 import repliesRouter from "./routes/replies.js";
 import playlistsRouter from "./routes/playlists.js";
 import feedRouter from "./routes/feed.js";
@@ -173,6 +177,8 @@ app.use("/notifications", notificationsRouter);
 
 keepNicknamesFresh();
 keepCatalogFresh(gamesContainer);
+
+app.use(handleErrors);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

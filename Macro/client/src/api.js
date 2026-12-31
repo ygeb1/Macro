@@ -22,6 +22,7 @@ async function send(path, options) {
     ...options,
     headers: await authHeaders(),
   });
+  if (res.status === 429) throw apiError(429, "Too many requests. Wait a few minutes and try again.");
   if (!res.ok) throw apiError(res.status);
   return res.json();
 }
